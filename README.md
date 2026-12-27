@@ -464,6 +464,17 @@ npm run test:lakehouse
 
 `npm run test:power` needs Linux and a C compiler. `npm run test:network` runs clusters of three, five and seven nodes on network stacks of their own, with lost packets, pulled cables and failures in one direction. It needs Linux, root, `iproute2` and `nftables`. `npm run test:fuzz` sends about 100,000 broken requests and random policies, and `npm test` 2,000 of them. [What they check](docs/compatibility.md#broken-requests-and-random-policies). `FUZZ_SEED` changes them. `npm run test:lakehouse` needs built checkouts of `iceberg-typescript`, `iceberg-catalog`, `delta-typescript` and `lance-typescript` next to this one, or in `S3_PLATFORM_LAKEHOUSE_ROOT`.
 
+### Check metadata recovery
+
+The fixture copies the SQLite database, write-ahead log and progress file
+together. It verifies that the copy accepts a new revision and that startup
+detects a truncated log.
+
+```sh
+npm run build
+node --test test/wal-recovery.test.mjs
+```
+
 ## Releasing
 
 Update the version in `package.json` and the lockfile. Run `npm run typecheck`,
