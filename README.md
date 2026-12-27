@@ -451,10 +451,12 @@ The source keeps a single snapshot even if another writer replaces the key.
 It provides `size` and independent buffers for `readRange(offset, length, signal?)`.
 
 ```ts
-import { openRangeSource } from 's3-typescript/storage';
+import { openRangeSource, type ObjectStore } from 's3-typescript/storage';
 
-await using source = await openRangeSource(store, { bucket, key });
-const header = await source.readRange(0, 4);
+async function readHeader(store: ObjectStore, bucket: string, key: string) {
+  await using source = await openRangeSource(store, { bucket, key });
+  return source.readRange(0, Math.min(4, source.size));
+}
 ```
 
 Supply `{ signal }` at open time to cancel all reads. Explicit `await source.close()`
