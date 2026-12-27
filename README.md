@@ -444,11 +444,28 @@ Import `createS3Server`, `createS3RequestHandler` and `attachS3Handler` from
 requests and await server shutdown before `await store.close()`. A store opened
 with `await using` closes at the end of its scope.
 
+### Read one object by byte range
+
+Use `openRangeSource` from `s3-typescript/storage` with an open store.
+The source keeps a single snapshot even if another writer replaces the key.
+It provides `size` and independent buffers for `readRange(offset, length, signal?)`.
+
+```ts
+import { openRangeSource } from 's3-typescript/storage';
+
+await using source = await openRangeSource(store, { bucket, key });
+const header = await source.readRange(0, 4);
+```
+
+Supply `{ signal }` at open time to cancel all reads. Explicit `await source.close()`
+also waits for active reads and releases the snapshot. The store stays open.
+
 ## Handle errors
 
-Import `S3Error` and `isS3Error` from
-`s3-typescript/errors`. Use `isS3Error(error, 'NoSuchKey')` to narrow a caught value and its
-`code` in TypeScript. The guard checks the error class and the exact code.
+Import `S3Error` and `isS3Error` from `s3-typescript` or
+`s3-typescript/errors`. Use `isS3Error(error, 'NoSuchKey')` to narrow a caught
+value and its `code` in TypeScript. The guard checks the error class and the
+exact code.
 
 ## Development
 

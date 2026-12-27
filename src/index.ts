@@ -25,3 +25,4 @@ export type { CredentialResolver, S3Credential, SignatureOptions } from './proto
 export type { ChecksumAlgorithm, Checksums, ChecksumType } from './protocol/checksums.js';
 export { objectBody, type BodyDigests, type ObjectBody } from './protocol/body.js';
 export * from './storage-api.js';
+export { isS3Error } from './error-catalog.js';

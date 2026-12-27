@@ -1,3 +1,4 @@
+import { openRangeSource } from 's3-typescript/storage';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises';
@@ -595,4 +596,25 @@ test('says whether it works, and closes at the end of its scope', async () => {
   await scoped[Symbol.asyncDispose]();
   await assert.rejects(scoped.check());
   await scoped.close();
+});
+
+test('range readers share one snapshot through replacement and concurrent reads', async () => {
+  const name = await bucket();
+  const bytes = randomBytes(80_000);
+  await put(name, 'orders', bytes);
+  const source = await openRangeSource(store, { bucket: name, key: 'orders' });
+  try {
+    await put(name, 'orders', Buffer.from('replacement'));
+    assert.equal(source.size, bytes.length);
+    const [head, tail] = await Promise.all([source.readRange(0, 4), source.readRange(79_997, 3)]);
+    assert.deepEqual(Buffer.from(head), bytes.subarray(0, 4));
+    assert.deepEqual(Buffer.from(tail), bytes.subarray(-3));
+    assert.equal((await source.readRange(bytes.length, 0)).length, 0);
+    for (const [offset, length] of [[-1, 1], [0.5, 1], [0, -1], [79_999, 2], [80_001, 0]]) {
+      await assert.rejects(source.readRange(offset, length), { code: 'InvalidRange' });
+    }
+  } finally {
+    await source.close();
+  }
+  await assert.rejects(source.readRange(0, 0), { code: 'InvalidRequest' });
 });
