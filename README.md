@@ -444,6 +444,12 @@ Import `createS3Server`, `createS3RequestHandler` and `attachS3Handler` from
 requests and await server shutdown before `await store.close()`. A store opened
 with `await using` closes at the end of its scope.
 
+## Handle errors
+
+Import `S3Error` and `isS3Error` from
+`s3-typescript/errors`. Use `isS3Error(error, 'NoSuchKey')` to narrow a caught value and its
+`code` in TypeScript. The guard checks the error class and the exact code.
+
 ## Development
 
 ```sh

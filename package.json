@@ -39,6 +39,10 @@
       "types": "./dist/storage-api.d.ts",
       "import": "./dist/storage-api.js"
     },
+    "./errors": {
+      "types": "./dist/error-catalog.d.ts",
+      "import": "./dist/error-catalog.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
