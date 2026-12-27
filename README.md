@@ -54,11 +54,22 @@ const client = new S3Client({
   region: 'us-east-1',
   forcePathStyle: true,
 });
-const { Body } = await client.send(new GetObjectCommand({ Bucket: 'lakehouse', Key: 'event.txt', Range: 'bytes=0-4' }));
-console.log(await Body?.transformToString()); // first
+try {
+  const { Body } = await client.send(new GetObjectCommand({
+    Bucket: 'lakehouse',
+    Key: 'event.txt',
+    Range: 'bytes=0-4',
+  }));
+  console.log(await Body?.transformToString()); // first
+} finally {
+  client.destroy();
+}
 ```
 
-Stop the background server with `kill "$server_pid"`.
+Byte ranges start at zero and include both endpoints. This request transfers
+only the five bytes in `first`. Stop the background server with
+`kill "$server_pid"` and run `wait "$server_pid"` before restarting it against
+the same data directory.
 
 `s3 --help` lists all options. Each one can also come from the environment, such as `S3_DATA_DIR` for `--data-dir`.
 
