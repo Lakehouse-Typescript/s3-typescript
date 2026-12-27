@@ -55,11 +55,12 @@ const client = new S3Client({
   forcePathStyle: true,
 });
 try {
-  const { Body } = await client.send(new GetObjectCommand({
+  const { Body, ContentRange } = await client.send(new GetObjectCommand({
     Bucket: 'lakehouse',
     Key: 'event.txt',
     Range: 'bytes=0-4',
   }));
+  console.log(ContentRange); // bytes 0-4/12
   console.log(await Body?.transformToString()); // first
 } finally {
   client.destroy();
@@ -67,7 +68,8 @@ try {
 ```
 
 Byte ranges start at zero and include both endpoints. This request transfers
-only the five bytes in `first`. Stop the background server with
+only the five bytes in `first`. The `12` in `ContentRange` is the size of the
+whole object, including the newline written by `printf`. Stop the background server with
 `kill "$server_pid"` and run `wait "$server_pid"` before restarting it against
 the same data directory.
 
