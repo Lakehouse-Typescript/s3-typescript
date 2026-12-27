@@ -32,9 +32,13 @@ export async function openRangeSource(
     throw new S3Error('InvalidRange', 'Object length exceeds the supported byte range');
   }
 
-  const pending = new Set<Promise<Uint8Array>>();
+  let pending = 0;
+  let drained: (() => void) | undefined;
   let closing: Promise<void> | undefined;
-  const close = () => closing ??= Promise.allSettled(pending).then(() => object.close());
+  const close = () => closing ??= new Promise<void>(resolve => {
+    if (pending === 0) resolve();
+    else drained = resolve;
+  }).then(() => object.close());
   return {
     size,
     async readRange(offset, length, request) {
@@ -46,12 +50,12 @@ export async function openRangeSource(
         throw new S3Error('InvalidRange', 'Requested bytes fall outside the object');
       }
       if (length === 0) return new Uint8Array();
-      const read = readBytes(object, offset, length, dataKey, active);
-      pending.add(read);
+      // A storage callback can start closing as soon as read() is called.
+      pending++;
       try {
-        return await read;
+        return await readBytes(object, offset, length, dataKey, active);
       } finally {
-        pending.delete(read);
+        if (--pending === 0) drained?.();
         active?.throwIfAborted();
       }
     },

@@ -5,12 +5,12 @@ Host S3-compatible object storage in Node.js with a TypeScript server that suppo
 Node.js `^22.22.3 || ^24.15.0 || >=25.8.1` ·
 [`npm install s3-typescript`][lh-pkg] · [Ecosystem][lh-hub]
 
-[Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/s3-typescript/blob/main/FEATURES.md) · [Library](#library) · [Cluster](#cluster) · [Development](#development) · [License](#license)
+[Quick start](#quick-start) · [Replication](#replication) · [Features](https://github.com/Lakehouse-Typescript/s3-typescript/blob/main/FEATURES.md) · [Library](#library) · [Cluster](#cluster) · [Development](#development) · [License](#license)
 
 - **Compatible.** Versioning, Object Lock, policies, ACLs, users and roles, temporary credentials, identity providers, encryption, lifecycle rules, replication, notifications, websites, conditional writes, and SQL over CSV, JSON and Parquet with S3 Select. See [what is supported and how it was checked](docs/compatibility.md).
 - **Durable.** Data and metadata are flushed to disk before a request is answered. [Simulated power failures](#how-it-stores-data) check that.
-- **Available.** A [cluster](#cluster) keeps every object on all of its machines and goes on without a minority of them.
-- **Light.** No runtime dependencies. SQLite comes with Node.js.
+- **Available.** A [cluster](#cluster) replicates every object across its nodes and stays available while a majority can communicate.
+- **Lightweight.** The server uses Node.js built-ins, including SQLite.
 - **Embeddable.** The server, the store and the policy engine are a typed library too.
 
 ## Quick start
@@ -96,9 +96,9 @@ The environment variables above configure one key with full access. For more, pa
 }
 ```
 
-The server does not start if the file has a field that it does not know, so a typing error cannot open more than you meant.
+The server checks every field before startup. Correct any unrecognized field names and restart to apply the permissions you intended.
 
-A key without `user` is the root of its account. `grants` are a short form for common policies, and `policy` takes any IAM policy document. Bucket policies and ACLs work across accounts.
+Omitting `user` gives a key root access to its account. `grants` are a short form for common policies, and `policy` takes any IAM policy document. Bucket policies and ACLs work across accounts.
 
 New buckets follow the AWS defaults: public access is blocked and ACLs are off. `--bucket-defaults legacy` leaves both open, which some older tools need.
 
@@ -114,7 +114,7 @@ aws iam create-access-key --user-name ana
 
 A change counts from the next request on, in every process. A key that is deleted or set to inactive stops working at once, and so do the sessions that it asked for. The root of an account may do all of this. Users need permissions such as `iam:CreateUser`.
 
-Accounts still come from the credentials file, and the API does not change the users and roles in there. Everything else is stored in the data directory, together with the secrets of the access keys and the one that signs session tokens. Keep copies of it as safe as the credentials file.
+Manage accounts in the credentials file. The API treats users and roles defined there as read-only. The data directory stores changes made through the API, access key secrets and the session signing secret. Protect its backups as carefully as the credentials file.
 
 ### Temporary credentials
 
@@ -132,7 +132,7 @@ aws sts assume-role --role-arn arn:aws:iam::000000000000:role/tables --role-sess
   --policy '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::lakehouse/sales/*"}]}'
 ```
 
-The session may do what both the role and the policy allow. A role trusts its own account, unless `trust` holds a trust policy that says otherwise. Users need the permission `sts:AssumeRole`. Sessions are not stored. They end early when the access key that asked for them, or the role, is removed.
+The session may do what both the role and the policy allow. A role trusts its own account, unless `trust` holds a trust policy that says otherwise. Users need the permission `sts:AssumeRole`. Session tokens are stateless. Removing the originating access key or the role ends the session early.
 
 ### Access without keys
 
@@ -160,18 +160,18 @@ aws iam create-role --role-name build --assume-role-policy-document '{
 aws iam attach-role-policy --role-name build --policy-arn arn:aws:iam::aws:policy/AmazonS3FullAccess
 ```
 
-Always check `sub` if others use the provider too. Without it, a job in any repository on GitHub could assume this role.
+Always check `sub` when sharing an identity provider. The example restricts the role to the `main` branch of `example/project`. Omitting that check would let a job in any GitHub repository assume the role.
 
 The AWS CLI and the SDKs sign in by themselves, and again before the credentials end, if `AWS_WEB_IDENTITY_TOKEN_FILE` names a file with the token and `AWS_ROLE_ARN` the role. They need `AWS_ENDPOINT_URL` as well, or they ask AWS.
 
-The server reads `/.well-known/openid-configuration` of the provider and the keys it names over HTTPS, without signing in there. For a certificate from your own authority, set `NODE_EXTRA_CA_CERTS`.
+The server uses public HTTPS endpoints to read the provider’s `/.well-known/openid-configuration` and the keys it names. For a certificate from your own authority, set `NODE_EXTRA_CA_CERTS`.
 
 ### Presigned uploads with the AWS SDK for JavaScript
 
 If the bytes are known, pass the same `Body` to `PutObjectCommand` when signing
 and when uploading. With an unknown body, the SDK can sign the CRC32 of an
 empty payload (`AAAAAA==`). A nonempty upload with a different CRC32 then
-fails with `BadDigest`. Use a dedicated signing client for unknown bodies:
+returns `BadDigest`. For a body supplied later, use a dedicated signing client.
 
 ```js
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -197,7 +197,7 @@ s3 generate-key > keys.json && chmod 600 keys.json
 s3 serve --encryption-keys-file keys.json
 ```
 
-Clients can now ask for `AES256` or `aws:kms`, per object or as the default of a bucket. Each object gets its own key, and the keys in the file wrap those. Keep the file apart from your backups, because encrypted objects cannot be read without it. Keys that clients send themselves (SSE-C) work without the file, but only over TLS.
+Clients can now ask for `AES256` or `aws:kms`, per object or as the default of a bucket. Each object gets its own key, and the keys in the file wrap those. Keep a secure copy of the key file separate from your backups. You need it to decrypt those objects during recovery. Client-provided keys (SSE-C) use TLS and work independently of the file.
 
 ## Cluster
 
@@ -222,12 +222,12 @@ The nodes talk to each other over the ports in the file, encrypted and authentic
 
 - **Clients.** Every node answers every request. Put a load balancer in front that uses the nodes whose `/health` on the admin port answers 200, which are those that can reach a leader. Reads come from the node itself, after a short question to the one that leads. Writes are passed on to that one, which costs time. `/leader` answers 200 only there, if the load balancer can send writes to a node of their own.
 - **Failures.** If the leader is lost, another one takes over within a few seconds. New requests wait for that for up to 15 seconds. Those that the lost node was working on get the status 503, and clients send them again. A node that is stopped with SIGTERM hands over first, in a fraction of a second. So update one node after the other, and wait for `/health` in between.
-- **No majority.** Requests get the error `ServiceUnavailable` with status 503, reads as well. A write that gets it may have happened or not, as with S3.
-- **Clocks.** Elections do not depend on them, but signatures, lifecycle rules and locks do. Keep them in sync.
+- **Quorum recovery.** While a majority is unavailable, reads and writes return HTTP 503 (`ServiceUnavailable`). A write may already have committed. Check its outcome when the majority recovers.
+- **Clocks.** Keep clocks in sync for signatures, lifecycle rules and locks. Elections run independently of wall time.
 - **A new machine.** Start it under the name of the lost one with an empty data directory. If its address has changed, change it in the file of every node and restart them one after the other. The node copies everything, and `s3_cluster_missing_files` in `/metrics` falls to 0. Wait for that before you take away another one.
-- **Backups.** Never put an old copy of a data directory back into a node, since the node then no longer has what it has confirmed. Empty the directory instead. To go back to a backup, start a new cluster with it.
+- **Backups.** Restore a backup into a **new cluster**. Rejoining an existing cluster with an older copy would roll back changes the node already acknowledged. Use an empty data directory for a replacement node.
 - **Majority lost for good.** Pick the node with the highest `s3_cluster_applied_entries` in `/metrics`, stop all, and delete `cluster.sqlite` and the files `cluster.sqlite-wal` and `cluster.sqlite-shm` in its data directory. Start it together with nodes that have empty directories. The last writes before the loss can be gone, even if they were acknowledged.
-- **Limits.** The number of nodes is fixed at the start. Each node uses `--workers 1`. Nodes belong into one data center or into close ones, because every write waits for a round trip. If the leader is lost, so are up to five minutes of access log lines that it had not delivered.
+- **Placement.** Choose the node count at startup and use `--workers 1` on each node. Keep nodes in the same data center or nearby because each write waits for a round trip. Losing the leader can cost up to five minutes of pending access logs.
 
 A cluster keeps data available through machine failures. Enable versioning to recover accidental deletions and replicate to another site for site-level recovery.
 
@@ -254,11 +254,11 @@ aws s3api put-bucket-replication --bucket lakehouse --replication-configuration 
 }'
 ```
 
-- **What arrives.** Data, metadata, tags, locks, delete markers and later changes to tags and locks. Between s3-platform servers, version IDs, times, entity tags and checksums stay the same. Other S3 servers get the versions of an object in the same order, under IDs of their own, and may get one twice after a crash. If they do not know the checksum algorithm of an object, they get it without that checksum.
+- **What arrives.** Data, metadata, tags, locks, delete markers and later changes to tags and locks. Between s3-platform servers, version IDs, times, entity tags and checksums stay the same. Other S3 servers get the versions of an object in the same order, under IDs of their own, and may get one twice after a crash. Destinations retain checksums for algorithms they support and omit the rest.
 - **Per-server settings.** Configure bucket settings, ACLs, and lifecycle rules on each server. Permanent version deletions stay local. Replication runs one hop, so configure each destination at the source.
-- **When.** A version is queued in the same transaction that creates it and usually arrives in less than a second. The writer does not wait for that. If a machine is lost for good, so is what was still in its queue.
+- **When.** A version is queued in the same transaction that creates it and usually arrives in less than a second. The writer returns as soon as the local transaction commits. Permanent loss of the source machine also loses any versions still queued for replication.
 - **Failures.** While a destination is away, versions wait. If it refuses one, the others go on and that one is tried again, at least once an hour. `x-amz-replication-status` shows the state of a version. `/metrics` counts the waiting and refused ones, and how long the first has been waiting.
-- **A new machine.** `s3 resync --bucket lakehouse` sends everything again that the destination does not have, also replicas. To replace a lost server, start an empty one with the same buckets and run this on the other server.
+- **A new machine.** `s3 resync --bucket lakehouse` sends all missing versions to the destination, including replicas. To replace a lost server, start an empty one with the same buckets and run this on the other server.
 - **Permissions.** At the destination, the access key needs what these writes always need: `s3:GetBucketVersioning`, `s3:GetObjectVersion`, `s3:PutObject`, `s3:PutObjectTagging`, `s3:PutObjectVersionTagging`, `s3:DeleteObject` and `s3:AbortMultipartUpload`. Locks also need `s3:PutObjectRetention` and `s3:PutObjectLegalHold`, and `s3:BypassGovernanceRetention` if they can get weaker. To keep version IDs and times, an S3 server needs `s3:ReplicateObject`, `s3:ReplicateDelete` and `s3:ReplicateTags` on top. A denial of one of these holds for replicas too.
 - **Roles and accounts.** The role in the rule is stored, but means nothing here. If several accounts share a server, each target lists the `accounts` that may use it.
 
@@ -298,7 +298,7 @@ process.once('SIGTERM', () => void close());
 - `onRequest` and `onEvent` report requests and changes. `Metrics`, `AccessLogWriter`, `EventDispatcher`, `Replicator`, `LifecycleWorker` and `InventoryWorker` are the services that the command line starts. To deliver notifications, pass the dispatcher as `eventTargets` too, so that each change is stored together with its event. The replicator goes into `replicationTargets`.
 - `ObjectStore` is the interface to implement for another kind of storage. When `includeParts` is true, return multipart `parts` and object metadata from one snapshot in `getObject` and `openObject`. The snapshot stays readable until `close()`.
 
-The store also works without HTTP. Failures are `S3Error` objects with the S3 error code in `code`.
+Use the store directly in your application. Catch `S3Error` and inspect `code` for the S3 error code.
 
 ```ts
 import { FileObjectStore, objectBody, S3Error } from 's3-typescript';
@@ -323,7 +323,7 @@ try {
 
 **Monitoring.** `--admin-port` serves `/health`, `/leader` for clusters, and Prometheus `/metrics`, which also has `s3_damaged_files_total` for alerts. A metrics configuration of a bucket adds counters of its own there, for a prefix or for tags. `--request-log` writes a line of JSON per request. Buckets can also collect the access logs that S3 knows.
 
-**Notifications.** `--event-targets-file` maps ARNs to webhooks: `{ "arn:aws:sqs:us-east-1:111111111111:queue": { "url": "https://example.com/hook" } }`. Buckets name the ARN in their notification configuration. If the server has several accounts, each webhook needs a list of the `accounts` whose buckets may use it. An event is stored in the same transaction as the change it reports, so neither exists without the other. It is kept until the webhook accepts it, for a day at most, and may arrive twice after a crash.
+**Notifications.** `--event-targets-file` maps ARNs to webhooks: `{ "arn:aws:sqs:us-east-1:111111111111:queue": { "url": "https://example.com/hook" } }`. Buckets name the ARN in their notification configuration. If the server has several accounts, each webhook needs a list of the `accounts` whose buckets may use it. Each change and its event commit in the same transaction. It is kept until the webhook accepts it, for a day at most, and may arrive twice after a crash.
 
 **Inventories.** A bucket can list its objects in another bucket every day or week, as compressed CSV or as Parquet, for DuckDB or Spark to read. The policy of the other bucket has to allow it:
 
@@ -362,17 +362,29 @@ from a store that uses a different format, copy them through the S3 API.
 
 ## How it stores data
 
-Metadata is in a SQLite database. Objects up to 64 KiB are stored in it too, larger ones in files that never change. A write goes to a new file, is flushed, and becomes visible in one database transaction that also checks conditions such as `If-None-Match`. Concurrent requests share a flush. Reads keep the version they started with while it is replaced or deleted.
+Metadata is in a SQLite database. SQLite also stores objects up to 64 KiB. Larger objects live in immutable files. A write goes to a new file, is flushed, and becomes visible in one database transaction that also checks conditions such as `If-None-Match`. Concurrent requests share a flush. Reads keep the version they started with while it is replaced or deleted.
 
-No read trusts the disk. Each block of 64 KiB of a file has its CRC-32 in the database, and a read compares every block that it touches before it sends any byte of it, for whole objects and for ranges. Objects up to 64 KiB, which are in the database, are compared with their checksum. Encrypted data proves itself with its authentication tags. In a cluster, a node that finds a damaged block, or a file that it cannot read, sends that part from another node whose copy matches, and replaces its own file with a copy that matches every CRC. A file that a node fetches from another one has to match as well, or stays missing until one does. If no copy matches, the request fails with `InternalError`, or the connection breaks off before the damaged block, and the log names the object. Open readers keep the original generation across overwrites and deletions. If a later window of block checksums has already been retired, the reader verifies the original file or part against its saved checksum and rebuilds the block checks before continuing. Data written by earlier versions has no CRCs of blocks, and is compared with its checksum when somebody reads all of it.
+For both range and whole-object reads, the server checks each 64 KiB file block against its CRC-32 in SQLite before sending that block. It verifies inline objects against their stored checksums and encrypted data against its authentication tags.
 
-Data that nobody reads is checked too. Once a week, and an hour after the start, every server compares each of its files with the CRCs, which cover the bytes as they are on disk, so encrypted files as well. `--scrub-interval` and `--scrub-rate` set how often and how fast, by default 64 MiB/s. A pass ends with the file that was the last one when it began, so that new uploads cannot keep it going for ever. A damaged file is repaired from another node in a cluster, two at a time, and named in the log otherwise. `/metrics` counts the bytes checked and the files found damaged and repaired.
+In a cluster, a node that finds a damaged block or an unreadable file sends that part from another node whose copy matches, and replaces its own file with a copy that matches every CRC. A file that a node fetches from another one has to match as well, or stays missing until one does. If every copy fails verification, the server logs the object name and returns `InternalError` or closes the connection before sending the damaged block.
 
-`npm run test:power` checks this against power failures. It records what the server flushes, stops it at a random moment, and starts it again from a copy of the disk that holds only the flushed data, or that and a random part of the rest. Every acknowledged change has to be there, and no other file may be left over. Disks that report a flush before it is done are outside what software can check.
+Open readers keep the original generation across overwrites and deletions. If a later window of block checksums has already been retired, the reader verifies the original file or part against its saved checksum and rebuilds the block checks before continuing. For older objects that predate block CRCs, a full read verifies the object checksum.
+
+An hour after startup and then weekly, each server checks stored files against their CRCs. This covers rarely accessed files and the on-disk bytes of encrypted files. `--scrub-interval` and `--scrub-rate` set how often and how fast, by default 64 MiB/s. Each pass covers the files present at its start. New uploads join the next pass. A damaged file is repaired from another node in a cluster, two at a time, and named in the log otherwise. `/metrics` counts the bytes checked and the files found damaged and repaired.
+
+`npm run test:power` checks this against power failures. It records what the server flushes, stops it at a random moment, and starts it again from a copy of the disk that holds only the flushed data, or that and a random part of the rest. The test checks that recovery preserves every acknowledged change and clears orphaned files. This guarantee relies on disks reporting a flush only after it completes.
 
 In a cluster, the leader keeps a transaction open until a majority has the same change on disk, with the [Raft](https://raft.github.io) algorithm, and the files that belong to it. The tests cut connections, freeze and kill processes, and wipe disks at random while clients write, and compare every node with what was acknowledged. The power failures hit all nodes at once.
 
 Several server processes on one machine can share a directory on a local file system. Use local storage in place of NFS or other network file systems.
+
+## Recovering a standalone store
+
+Keep `metadata.sqlite.progress` with the data directory and back up the whole directory after shutdown. Each durable write batch records its generation there before the caller gets a successful response. This adds a local disk flush. An intact crash copy can recover even if the database is ahead of the last receipt.
+
+When the recovered SQLite generation is older than the last acknowledged write, startup stops to protect your data. Keep the receipt and the full directory intact and restore a consistent backup before retrying.
+
+The check covers writes from this version onward. A full rollback to an older, internally consistent directory passes the check, so track backup generations separately. Cluster recovery uses its own log.
 
 ## Performance
 
@@ -449,6 +461,9 @@ with `await using` closes at the end of its scope.
 Use `openRangeSource` from `s3-typescript/storage` with an open store.
 The source keeps a single snapshot even if another writer replaces the key.
 It provides `size` and independent buffers for `readRange(offset, length, signal?)`.
+Pass this source directly to Arrow IPC, Avro or Parquet readers. Each request
+uses a zero-based byte offset and a byte count. For example, `readRange(3, 2)`
+returns the same bytes as the HTTP range `bytes=3-4`.
 
 ```ts
 import { openRangeSource, type ObjectStore } from 's3-typescript/storage';
@@ -459,8 +474,9 @@ async function readHeader(store: ObjectStore, bucket: string, key: string) {
 }
 ```
 
-Supply `{ signal }` at open time to cancel all reads. Explicit `await source.close()`
-also waits for active reads and releases the snapshot. The store stays open.
+Supply `{ signal }` at open time to cancel all reads or pass a signal to
+`readRange` for a single request. Both `await using` and `await source.close()`
+wait for active reads before releasing the snapshot. The store stays open.
 
 ## Handle errors
 
@@ -481,7 +497,7 @@ npm run test:fuzz
 npm run test:lakehouse
 ```
 
-`npm run test:power` needs Linux and a C compiler. `npm run test:network` runs clusters of three, five and seven nodes on network stacks of their own, with lost packets, pulled cables and failures in one direction. It needs Linux, root, `iproute2` and `nftables`. `npm run test:fuzz` sends about 100,000 broken requests and random policies, and `npm test` 2,000 of them. [What they check](docs/compatibility.md#broken-requests-and-random-policies). `FUZZ_SEED` changes them. `npm run test:lakehouse` needs built checkouts of `iceberg-typescript`, `iceberg-catalog`, `delta-typescript` and `lance-typescript` next to this one, or in `S3_PLATFORM_LAKEHOUSE_ROOT`.
+`npm run test:power` needs Linux and a C compiler. `npm run test:network` runs clusters of three, five and seven nodes on network stacks of their own, with lost packets, pulled cables and failures in one direction. It needs Linux, root, `iproute2` and `nftables`. `npm run test:fuzz` covers about 100,000 cases with malformed requests and randomized policies. The regular `npm test` suite covers 2,000 of those cases. [What they check](docs/compatibility.md#broken-requests-and-random-policies). `FUZZ_SEED` changes them. `npm run test:lakehouse` needs built checkouts of `iceberg-typescript`, `iceberg-catalog`, `delta-typescript` and `lance-typescript` next to this one, or in `S3_PLATFORM_LAKEHOUSE_ROOT`.
 
 ### Check metadata recovery
 
@@ -514,9 +530,3 @@ Apache-2.0. See [LICENSE](LICENSE).
 
 [lh-pkg]: https://www.npmjs.com/package/s3-typescript
 [lh-hub]: https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs
-
-## Recovering a standalone store
-
-Keep `metadata.sqlite.progress` with the data directory and back up the whole directory after shutdown. Each durable write batch records its generation there before the caller gets a successful response. This adds a local disk flush. An intact crash copy can recover even if the database is ahead of the last receipt.
-
-If SQLite recovers less than the acknowledged generation, startup fails. Preserve the directory and restore a consistent backup. Do not remove the receipt to retry. This check starts with writes made by this version. It cannot detect rollback of an entire directory to an older consistent copy. Cluster recovery uses its own log.

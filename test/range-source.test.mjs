@@ -30,6 +30,28 @@ test('close drains reads, recycles chunks and releases once', async () => {
   assert.deepEqual(chunk, Uint8Array.of(0, 0));
 });
 
+test('close from inside a storage callback drains the read that triggered it', async () => {
+  const events = [];
+  const source = await openRangeSource({
+    async openObject() {
+      return {
+        info: { size: 1 },
+        async *read() {
+          void source.close();
+          await new Promise(resolve => setImmediate(resolve));
+          events.push('read');
+          yield Uint8Array.of(42);
+        },
+        recycle() { events.push('recycle'); },
+        async close() { events.push('close'); },
+      };
+    },
+  }, address);
+  assert.deepEqual(await source.readRange(0, 1), Uint8Array.of(42));
+  await source.close();
+  assert.deepEqual(events, ['read', 'recycle', 'close']);
+});
+
 test('cancelled opens release acquired snapshots and reads keep abort reasons', async () => {
   const reason = new Error('cancel');
   for (const at of ['open', 'read', 'request']) {

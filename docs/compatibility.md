@@ -23,18 +23,18 @@ Choose an S3 operation, check its options, and see the results of the compatibil
 | Replication | Rules with prefixes, tags and priorities, delete markers, existing objects, changes to replicas, SSE-S3 and SSE-KMS, storage class and key of the replicas | Replication Time Control, change of the owner. It is accepted, but the owner of the destination bucket always owns the replicas |
 | Bucket settings | CORS, static websites, logging, notifications to webhooks, request payment, inventories as CSV and Parquet, request metrics with filters, access control by bucket tags | Analytics, archive tiers of intelligent tiering, acceleration, metadata tables, inventories as ORC |
 
-What the server cannot do gets an error, such as `NotImplemented`, and is never ignored. That also goes for calls it does not know, which would otherwise end up as the plain call for the object, and for unknown elements in a document. A misspelled filter in a lifecycle rule would otherwise delete the whole bucket.
+The server validates operations and document elements before applying a request. It reports unknown operations explicitly, for example with `NotImplemented`, and rejects unrecognized elements. This protects the scope of lifecycle rules when a filter name is misspelled.
 
-Storage classes are labels here. A transition changes the class of an object and what a client may do with it, but all data stays in the same directory.
+Storage class transitions update the object’s label and client permissions while keeping the data in its original directory.
 
 ## Ceph s3-tests
 
 The [Ceph S3 test suite](https://github.com/ceph/s3-tests) recorded 1,278 passes, 134 failures and 89 skips in `test_s3.py`. The same checks passed when routed through a follower in a three-node cluster. The table groups the failures by AWS behavior, Ceph-specific extensions and operations outside the supported set.
 
-| Tests | Number | Compatibility notes for failed checks |
+| Tests | Number | Compatibility notes |
 | --- | --- | --- |
-| Bucket logging | 39 | Ceph's own logging extension, or policies and error codes that AWS does not have |
-| `copy_part_enc` with a customer key and 8 MiB | 36 | Demands the key on completion although no checksum algorithm was chosen |
+| Bucket logging | 39 | Ceph-specific logging extensions, policies and error codes |
+| `copy_part_enc` with a customer key and 8 MiB | 36 | Ceph expects the key on completion even when the checksum algorithm is omitted |
 | `lifecycle_transition_encrypted` to a warmer class | 12 | AWS refuses transitions to STANDARD, and from ONEZONE_IA to STANDARD_IA |
 | `lifecycle_expiration_*` with several conditions | 6 | AWS refuses several conditions outside `And` |
 | Usage, unordered listings, tenants, anonymous ListBuckets | 8 | Only in Ceph |
@@ -42,7 +42,7 @@ The [Ceph S3 test suite](https://github.com/ceph/s3-tests) recorded 1,278 passes
 | `delete_object*_if_match` | 3 | AWS answers 404 for a missing object, the tests want 204 |
 | `object_raw_*` with a wrong expiry | 3 | AWS answers 400 AuthorizationQueryParametersError, the tests want 403 |
 | `put_excess_tags`, `sse_kms_no_key`, `encryption_sse_c_other_key`, `object_checksum_*` | 6 | Other error codes than those of AWS, or an error where AWS uses its default key |
-| `bucket_policy_*` | 3 | A policy that AWS refuses, a request without the tags it should send, and a denial that the owner is not subject to |
+| `bucket_policy_*` | 3 | AWS policy validation, required request tags and bucket-owner exemptions |
 | `bucket_recreate_*_acl`, `bucket_listv2_continuationtoken_empty` | 3 | Creating a bucket that you own succeeds in us-east-1, and AWS refuses an empty token |
 | `delete_marker_*` | 2 | Expect `x-amz-delete-marker: false`, a header that AWS only sends when it is true |
 | `object_set_get_unicode_metadata`, `object_read_unreadable`, `bucket_list_prefix_unreadable` | 3 | The client library decodes the answer differently, or the key is valid after all |
@@ -52,14 +52,14 @@ The [Ceph S3 test suite](https://github.com/ceph/s3-tests) recorded 1,278 passes
 
 In the other files of the suite, `test_headers.py` gives 38 passed and 10 failed tests, where the client library repairs the header that the test had broken.
 
-`test_s3select.py` gives 28 passed and 6 failed tests. Its comparisons accept any result that is not empty. With strict ones, it is 24 and 10. The failures come from the SQL of Ceph: aliases of columns in `WHERE`, `FROM stdin`, ranges such as `[y-z]` in `LIKE`, lists that unfold on their own, `null` for empty fields, quotation marks in the middle of a field, and the texts of its errors.
+`test_s3select.py` passes 28 of 34 checks using the suite’s nonempty-result comparisons, and 24 of 34 with strict comparisons. The differences cover Ceph SQL behavior for aliases of columns in `WHERE`, `FROM stdin`, ranges such as `[y-z]` in `LIKE`, lists that unfold on their own, `null` for empty fields, quotation marks in the middle of a field, and the texts of its errors.
 
 `test_iam.py` and `test_sts.py` give 56 passed and 70 failed tests as they are. Most of the failures come from the setup that they expect: the users, ARNs and tenants of Ceph, and an identity provider without TLS. Adapted to accounts of AWS and to Keycloak over HTTPS, they give this:
 
 | Tests | Passed | Why the others fail |
 | --- | --- | --- |
 | Users of one account with their policies, and roles | 34 of 36 | Only Ceph behaves like that: status 200 for DeleteObjectTagging, where AWS answers 204, and a bucket for a user without permissions |
-| Web identities | 19 of 27 | Tags with several values, two tags with one key, and the condition key `s3:ResourceTag`, which AWS does not have |
+| Web identities | 19 of 27 | Multivalued tags, duplicate tag keys and the Ceph-specific condition key `s3:ResourceTag` |
 
 ## Clients
 
@@ -79,7 +79,7 @@ These were run against the server over HTTP and over HTTPS, with transfers in bo
 | Spark 4.3 with Hadoop S3A 3.4 | 2 million rows with the default committer and 700,000 with the magic committer, which leaves no `__magic` objects or open uploads, partitions, overwrite and append, a file of 170 MB in parts of 5 MB read back in ranges, renames and deletions of directories, CSV, listings v1 and v2, a versioned bucket where an old reader keeps its version |
 
 - `s3cmd cp` and `s3cmd modify` set an ACL after each copy. Buckets with default settings refuse that, like at AWS. Use `--acl-private`.
-- rclone with `provider = AWS` cannot upload over plain HTTP, because its SDK needs HTTPS for streams. `provider = Other` works with both.
+- For rclone uploads, use HTTPS with `provider = AWS`. Choose `provider = Other` for either HTTP or HTTPS.
 
 ## Broken requests and random policies
 
@@ -91,9 +91,11 @@ These were run against the server over HTTP and over HTTPS, with transfers in bo
 - calls of IAM and STS with random parameters, policies and permissions boundaries, and requests with the keys and sessions that come out of them
 - tokens of an identity provider with random claims, and tokens that are expired, not valid yet, from another issuer, for another audience, unsigned, signed with the public key as a secret or changed after signing
 
-None of them may end in a 5xx, an error that the server reports, or no answer within ten seconds. None of the bad tokens may get a session. A second part changes random policies of a user and a bucket and compares the answers before and after. A statement that denies never lets in a request that was refused. One that allows never refuses a request that was let in. A user who is denied everything gets nothing. A permissions boundary never lets in a request that was refused, one that allows everything changes nothing, and one that denies everything leaves nothing. Nobody without a signature gets in unless a statement of the bucket allows everybody.
+Each request must receive a response below HTTP 500 within ten seconds, with a clean server error log. The server must reject invalid tokens before creating a session.
 
-`npm test` sends about 2,000 of these requests, and `npm run test:fuzz` about 100,000. Four runs of that with other seeds sent more than 400,000 without a failure.
+The suite also compares access decisions before and after random user and bucket policy changes. Adding a deny preserves prior denials, and adding an allow preserves prior grants. A deny-all policy blocks every request. A permissions boundary can only narrow access. Allow-all boundaries preserve existing permissions, and deny-all boundaries revoke them all. Anonymous access requires an explicit public grant in the bucket policy.
+
+`npm test` sends about 2,000 of these requests, and `npm run test:fuzz` about 100,000. Four runs with different seeds passed more than 400,000 checks.
 
 ## S3 Select
 
@@ -121,16 +123,16 @@ It differs from AWS in this:
 - Policies refer to users and roles by ARN. A user with the name of a deleted one gets what bucket policies and trust policies still allow it. AWS remembers who was meant.
 - `NotPrincipal` makes an exception for exactly whom it names. The ARN of an account stands for its root there, and a session needs its own ARN, as the guide of AWS advises.
 - KMS keys come from a file and have no policies. Whoever may write an object can choose any of them, unless a policy limits `s3:x-amz-server-side-encryption-aws-kms-key-id`, and whoever may read it needs no other permission.
-- There are no organizations and no VPCs, so condition keys such as `aws:PrincipalOrgID` and `aws:SourceVpce` never have a value.
+- Organizations and VPCs are outside this deployment model. Conditions such as `aws:PrincipalOrgID` and `aws:SourceVpce` always evaluate with absent keys.
 - An assumed role ends together with the access key that asked for it. At AWS it goes on until it expires.
 - The operator lists the identity providers that accounts may use. Thumbprints are stored but not used, because the server checks the certificate of the provider. Trust policies can test every claim of a token, not only the ones that AWS picks for each provider.
 - STS and IAM take a signature that leaves out the body over HTTPS only. boto3 sends those with `signature_version='s3v4'`, which is meant for S3.
 - Inventories come within minutes after a setting is new or changed, then every day or every Sunday (UTC). There are no fields for event holds. The policy of the destination has to let in `s3.amazonaws.com`, as at AWS.
-- Metrics configurations count into the Prometheus metrics in place of CloudWatch. A deletion does not look at the tags of the object, so it does not count for a filter with tags.
+- Metrics configurations feed Prometheus. Delete requests skip tag lookup, so filters that require object tags exclude deletions.
 - TagResource, UntagResource and ListTagsForResource of S3 Control work for buckets. AWS clients put the account number in front of the host name for them, so `111111111111.s3.example.com` has to lead to the server too.
 - Notifications go to webhooks in place of SQS, SNS and Lambda. The JSON is the same.
 - A policy that takes very much work to evaluate, such as one with thousands of wildcards against a long header, refuses the request.
 - A preflight request can ask for up to 100 different headers.
-- Destinations of replication are other servers from a file of the operator. The role in the configuration is not used, and there are no replication events. The access key for them needs the permissions of ordinary writes besides `s3:ReplicateObject` and its kind. A rule in the older form, without a filter, needs no priority and includes delete markers.
+- The operator’s file selects the destination servers and supplies their access keys. Grant those keys ordinary write permissions alongside `s3:ReplicateObject` and related replication permissions. The configuration’s role field is informational, and replication events are outside the notification set. Legacy rules with an omitted filter include delete markers and allow an omitted priority.
 - The root of an account may assume roles. AWS allows that only to users and other roles.
 - GetSessionToken allows sessions of up to 36 hours to the root of an account too, not just one hour.
