@@ -17,4 +17,4 @@
 - Replicate objects across a cluster of three, five or seven machines.
 - Configure bucket replication and limit the work sent to each replication target.
 
-[Quick start](README.md#quick-start) · [Encryption](README.md#encryption) · [Cluster](README.md#cluster) · [Replication](README.md#replication) · [Library](README.md#library)
+[Quick start](README.md#quick-start) · [Encryption](docs/usage.md#encryption) · [Cluster](docs/usage.md#cluster) · [Replication](docs/usage.md#replication) · [Library](README.md#library)
