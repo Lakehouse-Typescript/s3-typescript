@@ -2,7 +2,7 @@
 
 Store and retrieve objects with the AWS CLI or SDKs. The TypeScript server supports bucket versioning, replication, encryption and S3 Select. Run a local store, embed it in an application or use a three-, five- or seven-node cluster.
 
-Node.js `^22.22.3 || ^24.15.0 || >=25.8.1` · [`s3-typescript` on npm](https://www.npmjs.com/package/s3-typescript) · [Features](https://github.com/Lakehouse-Typescript/s3-typescript/blob/main/FEATURES.md) · [Storage and operations](docs/usage.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
+Node.js `^22.22.3 || ^24.15.0 || >=25.8.1` · [`s3-typescript` on npm](https://www.npmjs.com/package/s3-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/s3-typescript/blob/main/FEATURES.md) · [Storage and operations](docs/usage.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 ## Quick start
 

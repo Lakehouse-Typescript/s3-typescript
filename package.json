@@ -53,6 +53,7 @@
     "dist",
     "docs",
     "README.md",
+    "FEATURES.md",
     "LICENSE"
   ],
   "scripts": {
