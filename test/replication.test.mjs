@@ -37,9 +37,18 @@ async function startSite(options = {}, { user = 'owner', ...more } = {}) {
     replicate: (Bucket, ...rules) => server.run('PutBucketReplication', { Bucket, ReplicationConfiguration: { Role: role, Rules: rules } }),
     /** Everything that a bucket holds, as far as two servers should agree on it. */
     async contents(Bucket) {
-      const { Versions = [], DeleteMarkers = [] } = await server.run('ListObjectVersions', { Bucket });
       const describeVersion = ({ Key, VersionId, IsLatest, LastModified, ETag, Size }) => [Key, VersionId, IsLatest, LastModified.getTime(), ETag, Size].join(' ');
-      return [...Versions.map(describeVersion), ...DeleteMarkers.map(describeVersion)].sort();
+      const rows = [];
+      const seen = new Set();
+      for (let marker = {}; ;) {
+        const page = await server.run('ListObjectVersions', { Bucket, ...marker });
+        rows.push(...(page.Versions ?? []).map(describeVersion), ...(page.DeleteMarkers ?? []).map(describeVersion));
+        if (!page.IsTruncated) return rows.sort();
+        marker = { KeyMarker: page.NextKeyMarker, VersionIdMarker: page.NextVersionIdMarker };
+        const next = JSON.stringify(marker);
+        assert.ok(marker.KeyMarker && marker.VersionIdMarker && !seen.has(next), `Invalid version marker ${next}`);
+        seen.add(next);
+      }
     },
     async status(Bucket, Key, VersionId) { return (await server.run('HeadObject', { Bucket, Key, VersionId })).ReplicationStatus; },
     async stopSite() { await site.replicator?.stop(); await server.stop(); },
@@ -91,6 +100,26 @@ async function gateway(t, { endpoint }, intervene) {
 const settled = (site) => eventually(() => {
   for (const { waiting, refused, searching } of site.replicator.progress()) assert.deepEqual([waiting, refused, searching], [0, 0, false], site.errors[0]?.cause?.message);
 });
+
+// A large backfill can take a while on a busy machine. Fail quickly if the queue stops shrinking.
+async function drainBacklog(site) {
+  const deadline = Date.now() + 120_000;
+  let progressBy = Date.now() + 10_000;
+  let fewest = Infinity;
+  for (;;) {
+    const queues = site.replicator.progress();
+    const remaining = queues.reduce((total, queue) => total + queue.waiting + queue.refused, 0);
+    if (!queues.some((queue) => queue.searching)) {
+      if (remaining === 0) return;
+      if (remaining < fewest) {
+        fewest = remaining;
+        progressBy = Date.now() + 10_000;
+      }
+    }
+    assert.ok(Date.now() < Math.min(progressBy, deadline), `Replication timed out with ${JSON.stringify(queues)}`);
+    await tick(50);
+  }
+}
 
 async function same(one, first, two, second) {
   await eventually(async () => assert.deepEqual(await one.contents(first), await two.contents(second)));
@@ -387,8 +416,10 @@ test('many versions of one object do not hold up the others', async (t) => {
   await one.put(source, 'other', 'x');
   await eventually(async () => assert.equal(await one.status(source, 'other'), 'COMPLETED'));
   release();
-  await eventually(async () => assert.equal(one.replicator.progress()[0].waiting, 0), 30_000);
-  await same(one, source, two, target);
+  await drainBacklog(one);
+  const expected = await one.contents(source);
+  assert.equal(expected.length, 1101);
+  assert.deepEqual(await two.contents(target), expected);
 });
 
 test('an upload that is under way when the service stops does not stay at the destination', async (t) => {
@@ -420,7 +451,7 @@ test('versions from before the rule follow, and a new machine gets everything', 
   await settled(one);
   assert.equal((await two.contents(target)).length, 1);
   await one.replicate(source, rule(target, { ExistingObjectReplication: { Status: 'Enabled' } }));
-  await settled(one);
+  await drainBacklog(one);
   const bodies = async (bucket) => {
     const { Versions } = await two.run('ListObjectVersions', { Bucket: bucket, Prefix: 'old' });
     return Promise.all(Versions.map(async ({ VersionId }) => (await two.get(bucket, 'old', { VersionId })).bytes.toString()));
@@ -442,7 +473,7 @@ test('versions from before the rule follow, and a new machine gets everything', 
   assert.equal(await count(target), 1205);
   assert.deepEqual(await one.store.replicateAgain(source, arn('unknown')), []);
   assert.deepEqual(await one.store.replicateAgain(source), [arn(target)]);
-  await settled(one);
+  await drainBacklog(one);
   assert.equal(await count(target), 1210);
   assert.deepEqual(await bodies(target), ['3', '2', '1', 'from before versioning']);
 
@@ -455,7 +486,7 @@ test('versions from before the rule follow, and a new machine gets everything', 
   await settled(two);
   assert.equal((await one.contents(again)).length, 0);
   await two.store.replicateAgain(target);
-  await settled(two);
+  await drainBacklog(two);
   await eventually(async () => assert.equal((await one.store.bucketUsage(again)).objects, 5));
   assert.equal((await one.get(again, 'old')).bytes.toString(), '3');
   assert.equal(await one.status(again, 'old'), 'REPLICA');

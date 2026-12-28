@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import {
-  bucketFromRow, idSequence, keyBytes, keyString, noSuchBucket, noSuchKey, noSuchUpload, noSuchVersion, nullVersion, prefixEnd,
+  bucketFromRow, keyBytes, keyString, noSuchBucket, noSuchKey, noSuchUpload, noSuchVersion, nullVersion, prefixEnd,
   sequenceSlack, uploadFromRow, versionFromRow, versionSequence, type Row,
 } from './records.js';
 import { crcRowBlocks, identitiesDocument, metadataFile } from './schema.js';
@@ -266,6 +266,7 @@ export class MetadataReader {
   private page<T>(
     input: { prefix?: string; delimiter?: string; limit: number }, after: string | undefined,
     scan: (from: Buffer, exclusive: boolean, upper: Buffer | null) => Iterable<Row>, convert: (row: Row, key: string) => T | undefined,
+    remaining?: (key: Buffer) => Iterable<Row>,
   ): ListPage<T> {
     const prefix = input.prefix ?? '';
     const delimiter = input.delimiter ?? '';
@@ -283,7 +284,17 @@ export class MetadataReader {
       const bytes = keyBytes(after);
       if (Buffer.compare(bytes, lower) >= 0) {
         // A marker inside a common prefix means that the prefix was already returned.
-        const group = after.startsWith(prefix) ? rollUp(after) : undefined;
+        const matches = after.startsWith(prefix);
+        const group = matches ? rollUp(after) : undefined;
+        // A page can end partway through the versions or uploads of a single key.
+        if (remaining && matches && group === undefined) {
+          for (const row of remaining(bytes)) {
+            const item = convert(row, after);
+            if (item === undefined) continue;
+            if (entries.length === input.limit) return { entries, truncated: true };
+            entries.push({ item });
+          }
+        }
         from = group === undefined ? bytes : prefixEnd(keyBytes(group));
         exclusive = group === undefined;
       }
@@ -324,34 +335,24 @@ export class MetadataReader {
   listVersions(input: ListVersionsInput): ListPage<ObjectVersion> {
     const { id } = this.bucketEntry(input.bucket);
     const { keyMarker, versionIdMarker } = input;
-    const scan = (from: Buffer, exclusive: boolean, upper: Buffer | null) => {
-      const range = `bucket=? AND key${exclusive ? '>' : '>='}?${upper ? ' AND key<?' : ''}`;
-      const values = [id, from, ...(upper ? [upper] : [])];
-      return this.sql(`SELECT *,1 AS latest FROM objects WHERE ${range} UNION ALL SELECT *,0 FROM versions WHERE ${range} ORDER BY key,seq DESC`)
+    const versions = (range: string, ...values: SQLInputValue[]) =>
+      this.sql(`SELECT *,1 AS latest FROM objects WHERE ${range} UNION ALL SELECT *,0 FROM versions WHERE ${range} ORDER BY key,seq DESC`)
         .iterate(...values, ...values) as Iterable<Row>;
-    };
+    const scan = (from: Buffer, exclusive: boolean, upper: Buffer | null) =>
+      versions(`bucket=? AND key${exclusive ? '>' : '>='}?${upper ? ' AND key<?' : ''}`, id, from, ...(upper ? [upper] : []));
     const convert = (row: Row, key: string) => versionFromRow(row, row.latest === 1, key);
     if (keyMarker === undefined || !versionIdMarker) return this.page(input, keyMarker, scan, convert);
-    // Finish the versions of the marker key first, then continue with the keys after it.
-    const bytes = keyBytes(keyMarker);
     const known = versionIdMarker === nullVersion ? undefined : versionSequence(versionIdMarker);
-    const sequence = known === undefined
-      ? this.row(`SELECT seq FROM objects WHERE bucket=? AND key=? AND version IS NULL
-          UNION ALL SELECT seq FROM versions WHERE bucket=? AND key=? AND version IS NULL`, id, bytes, id, bytes)?.seq
-      // The marker may be gone by now. Its ID still tells where it was.
-      : this.row(`SELECT seq FROM objects WHERE bucket=? AND key=? AND version=?
-          UNION ALL SELECT seq FROM versions WHERE bucket=? AND key=? AND seq BETWEEN ? AND ? AND version=?`,
-      id, bytes, versionIdMarker, id, bytes, known - sequenceSlack, known, versionIdMarker)?.seq ?? known;
-    const rest = sequence === undefined || !keyMarker.startsWith(input.prefix ?? '') ? [] : this.rows(
-      `SELECT * FROM versions WHERE bucket=? AND key=? AND seq<? ORDER BY seq DESC LIMIT ?`, id, bytes, sequence, input.limit + 1);
-    const entries: ListEntry<ObjectVersion>[] = rest.slice(0, input.limit).map((row) => ({ item: versionFromRow(row, false, keyMarker) }));
-    if (rest.length > input.limit) return { entries, truncated: true };
-    if (entries.length === input.limit) {
-      const more = this.page({ ...input, limit: 1 }, keyMarker, scan, convert);
-      return { entries, truncated: more.entries.length > 0 };
-    }
-    const page = this.page({ ...input, limit: input.limit - entries.length }, keyMarker, scan, convert);
-    return { entries: [...entries, ...page.entries], truncated: page.truncated };
+    return this.page(input, keyMarker, scan, convert, (bytes) => {
+      const sequence = known === undefined
+        ? this.row(`SELECT seq FROM objects WHERE bucket=? AND key=? AND version IS NULL
+            UNION ALL SELECT seq FROM versions WHERE bucket=? AND key=? AND version IS NULL`, id, bytes, id, bytes)?.seq
+        : this.row(`SELECT seq FROM objects WHERE bucket=? AND key=? AND version=?
+            UNION ALL SELECT seq FROM versions WHERE bucket=? AND key=? AND seq BETWEEN ? AND ? AND version=?`,
+        id, bytes, versionIdMarker, id, bytes, known - sequenceSlack, known, versionIdMarker)?.seq ?? known;
+      // Deleting the marker version can promote an older version to the current row.
+      return sequence === undefined ? [] : versions('bucket=? AND key=? AND seq<?', id, bytes, sequence);
+    });
   }
 
   listUploads(input: ListUploadsInput): ListPage<MultipartUploadInfo> {
@@ -360,18 +361,9 @@ export class MetadataReader {
     const scan = (from: Buffer, exclusive: boolean, upper: Buffer | null) =>
       this.sql(`SELECT id,key,info FROM uploads WHERE bucket=? AND state=0 AND key${exclusive ? '>' : '>='}?${
         upper ? ' AND key<?' : ''} ORDER BY key,id`).iterate(id, from, ...(upper ? [upper] : [])) as Iterable<Row>;
-    const convert = (row: Row) => uploadFromRow(row);
-    if (keyMarker === undefined || !uploadIdMarker) return this.page(input, keyMarker, scan, convert);
-    const rest = idSequence(uploadIdMarker) === undefined ? [] : this.rows(
-      'SELECT id,key,info FROM uploads WHERE bucket=? AND state=0 AND key=? AND id>? ORDER BY id LIMIT ?',
-      id, keyBytes(keyMarker), uploadIdMarker, input.limit + 1);
-    const entries: ListEntry<MultipartUploadInfo>[] = rest.slice(0, input.limit).map((row) => ({ item: uploadFromRow(row) }));
-    if (rest.length > input.limit) return { entries, truncated: true };
-    if (entries.length === input.limit) {
-      return { entries, truncated: this.page({ ...input, limit: 1 }, keyMarker, scan, convert).entries.length > 0 };
-    }
-    const page = this.page({ ...input, limit: input.limit - entries.length }, keyMarker, scan, convert);
-    return { entries: [...entries, ...page.entries], truncated: page.truncated };
+    return this.page(input, keyMarker, scan, uploadFromRow, uploadIdMarker ? (bytes) =>
+      this.sql('SELECT id,key,info FROM uploads WHERE bucket=? AND state=0 AND key=? AND id>? ORDER BY id')
+        .iterate(id, bytes, uploadIdMarker) as Iterable<Row> : undefined);
   }
 
   /** Every file that metadata refers to, for consistency checks. */

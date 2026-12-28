@@ -251,6 +251,19 @@ from a store that uses a different format, copy them through the S3 API.
 5. Reapply bucket settings and access grants. Compare keys, sizes, checksums
    and metadata before switching clients. Keep the original store for rollback.
 
+### Resume a listing
+
+While `IsTruncated` is true, keep the same prefix and delimiter and pass the
+markers from the response to the next request. For `ListObjectVersions`, use
+`NextKeyMarker` and `NextVersionIdMarker` as `KeyMarker` and `VersionIdMarker`.
+For `ListMultipartUploads`, use `NextKeyMarker` and `NextUploadIdMarker` as
+`KeyMarker` and `UploadIdMarker`. Both markers matter when a page ends partway
+through a single key. When it ends with a common prefix, the key marker alone
+resumes after that prefix.
+
+Each request reads the current state of the bucket. Pause changes during a
+copy to keep the listing consistent across pages.
+
 ## How it stores data
 
 Metadata is in a SQLite database. SQLite also stores objects up to 64 KiB. Larger objects live in immutable files. A write goes to a new file, is flushed, and becomes visible in one database transaction that also checks conditions such as `If-None-Match`. Concurrent requests share a flush. Reads keep the version they started with while it is replaced or deleted.

@@ -197,6 +197,52 @@ test('listings page through every entry exactly once', async () => {
   }
 });
 
+test('a version promoted between pages keeps its position and latest flag', async () => {
+  const name = await bucket({ versioning: 'Enabled' });
+  const key = 'orders/a';
+  const old = await put(name, key, 'old');
+  const current = await put(name, key, 'current');
+  const newest = await put(name, key, 'newest');
+  await put(name, 'orders/b', 'next key');
+  const list = (versionIdMarker, limit = 1) => store.listVersions({ bucket: name, keyMarker: key, versionIdMarker, limit });
+  await store.deleteObject({ bucket: name, key, versionId: newest.versionId, owner: 'owner' });
+  const next = await list(newest.versionId);
+  assert.equal(next.truncated, true);
+  assert.deepEqual(next.entries, [{ item: current }]);
+  const rest = await list(current.versionId, 2);
+  assert.deepEqual(keys(rest), [key, 'orders/b']);
+  assert.equal(rest.entries[0].item.versionId, old.versionId);
+  assert.equal(rest.entries[0].item.isLatest, false);
+  assert.equal(rest.truncated, false);
+  await put(name, key, 'later');
+  const resumed = await list(newest.versionId, 2);
+  assert.deepEqual(resumed.entries.map(({ item }) => [item.versionId, item.isLatest]), [[current.versionId, false], [old.versionId, false]]);
+  assert.equal(resumed.truncated, true);
+});
+
+test('marker-key rows respect the same filters and limits as later keys', async () => {
+  const name = await bucket({ versioning: 'Enabled' });
+  const key = 'orders/a';
+  const upload = (key) => store.createUpload({ bucket: name, key, owner: 'owner', initiator: 'owner' });
+  await put(name, key, 'first');
+  const version = await put(name, key, 'second');
+  await put(name, 'sales/b', 'third');
+  const first = await upload(key);
+  await upload(key);
+  await upload('sales/b');
+  const marker = { bucket: name, keyMarker: key, limit: 1 };
+  for (const list of [
+    (options) => store.listVersions({ ...marker, versionIdMarker: version.versionId, ...options }),
+    (options) => store.listUploads({ ...marker, uploadIdMarker: first.uploadId, ...options }),
+  ]) {
+    assert.deepEqual(await list({ limit: 0 }), { entries: [], truncated: false });
+    assert.deepEqual(await list({ delimiter: '/' }), { entries: [{ prefix: 'sales/' }], truncated: false });
+    assert.deepEqual(keys(await list({ prefix: 'sales/' })), ['sales/b']);
+    assert.deepEqual(keys(await list({ prefix: 'orders/', delimiter: '/' })), [key]);
+    assert.deepEqual(keys(await list({ prefix: 'archive/' })), []);
+  }
+});
+
 test('multipart uploads become objects without rewriting the data', async () => {
   const name = await bucket();
   const parts = [randomBytes(5 * 1024 ** 2), randomBytes(5 * 1024 ** 2 + 3), randomBytes(1000)];
@@ -572,7 +618,8 @@ test('verification reads more than one page, and uploads of one key are listed i
     }
     assert.deepEqual(found, sorted, `pages of ${limit}`);
   }
-  // A marker that is no upload ID skips its key.
+  // Upload markers compare lexicographically, even between assigned IDs.
+  assert.deepEqual(keys(await store.listUploads({ bucket: name, limit: 9, keyMarker: 'a', uploadIdMarker: '0' })), ['a', 'b', 'b', 'b', 'c']);
   assert.deepEqual((await store.listUploads({ bucket: name, limit: 9, keyMarker: 'a', uploadIdMarker: 'nonsense' })).entries.map(({ item }) => item.key), ['b', 'b', 'b', 'c']);
   await assert.rejects(store.putPart({ bucket: name, key: 'a', uploadId: uploads[0].uploadId }, 0, objectBody('x')), { code: 'InvalidArgument' });
 });

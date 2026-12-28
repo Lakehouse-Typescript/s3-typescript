@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CreateBucketCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -147,10 +147,10 @@ test('Lance writes, appends and scans a dataset through S3', async () => {
   const { createLanceDataset, appendLanceDataset, LanceDataset } = await load('lance-typescript/dist/index.js');
   const require = createRequire(join(root, 'lance-typescript/package.json'));
   const { S3Client: LanceS3Client } = require('@aws-sdk/client-s3');
-  const { Int32, tableFromArrays, vectorFromArray } = await import(pathToFileURL(join(dirname(require.resolve('apache-arrow')), 'Arrow.node.mjs')).href);
+  const { tableFromArrays } = await import(pathToFileURL(require.resolve('arrow-typescript')).href);
   const lanceClient = new LanceS3Client({ endpoint, region, credentials, forcePathStyle: true });
   const storage = new S3LanceStorage({ client: lanceClient, bucket: 'lakehouse', prefix: 'lance' });
-  const table = (ids) => tableFromArrays({ id: vectorFromArray(ids, new Int32()) });
+  const table = (ids) => tableFromArrays({ id: new Int32Array(ids) });
   try {
     await createLanceDataset(storage, table([1, 2]));
     await appendLanceDataset(storage, table([3]));

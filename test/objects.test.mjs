@@ -302,10 +302,32 @@ test('versioning keeps old data until it is deleted for good', async () => {
   assert.equal(errorCode((await s3.raw('GET', `/${Bucket}?versions&version-id-marker=null`)).text), 'InvalidArgument');
   await s3.run('DeleteObject', { Bucket, Key: 'a', VersionId: marker.VersionId });
   assert.equal((await s3.get(Bucket, 'a')).bytes.toString(), 'one');
+  const resume = { Bucket, KeyMarker: first.NextKeyMarker, VersionIdMarker: first.NextVersionIdMarker };
+  const promoted = await s3.run('ListObjectVersions', { ...resume, MaxKeys: 1 });
+  assert.deepEqual(promoted.Versions.map(({ VersionId, IsLatest }) => [VersionId, IsLatest]), [[one.VersionId, true]]);
+  assert.deepEqual([promoted.IsTruncated, promoted.NextKeyMarker, promoted.NextVersionIdMarker], [true, 'a', one.VersionId]);
+  const empty = await s3.run('ListObjectVersions', { ...resume, MaxKeys: 0 });
+  assert.deepEqual([empty.IsTruncated, empty.NextKeyMarker, empty.Versions], [false, undefined, undefined]);
   await s3.run('CopyObject', { Bucket, Key: 'a', CopySource: `${Bucket}/a?versionId=null` });
   assert.equal((await s3.get(Bucket, 'a')).bytes.toString(), 'zero');
   await assert.rejects(s3.get(Bucket, 'a', { VersionId: 'nonsense' }), invalid);
   await assert.rejects(s3.get(Bucket, 'a', { VersionId: '0'.repeat(32) }), fails(404, 'NoSuchVersion'));
+});
+
+test('multipart listing applies prefix and delimiter when resuming within a key', async () => {
+  const Bucket = await s3.bucket();
+  for (const Key of ['orders/a', 'orders/a', 'sales/b']) await s3.run('CreateMultipartUpload', { Bucket, Key });
+  const page = await s3.run('ListMultipartUploads', { Bucket, MaxUploads: 1 });
+  const resume = { Bucket, KeyMarker: page.NextKeyMarker, UploadIdMarker: page.NextUploadIdMarker };
+  assert.equal(resume.KeyMarker, 'orders/a');
+  assert.ok(resume.UploadIdMarker);
+  const filtered = await s3.run('ListMultipartUploads', { ...resume, Prefix: 'sales/' });
+  assert.deepEqual(filtered.Uploads.map(({ Key }) => Key), ['sales/b']);
+  const grouped = await s3.run('ListMultipartUploads', { ...resume, Delimiter: '/' });
+  assert.deepEqual(grouped.CommonPrefixes, [{ Prefix: 'sales/' }]);
+  assert.equal(grouped.Uploads, undefined);
+  const empty = await s3.run('ListMultipartUploads', { ...resume, MaxUploads: 0 });
+  assert.deepEqual([empty.IsTruncated, empty.NextKeyMarker, empty.Uploads], [false, undefined, undefined]);
 });
 
 test('tags belong to a version', async () => {
