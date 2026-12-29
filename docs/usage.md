@@ -346,9 +346,29 @@ with `await using` closes at the end of its scope.
 Use `openRangeSource` from `s3-typescript/storage` with an open store.
 The source keeps a single snapshot even if another writer replaces the key.
 It provides `size` and independent buffers for `readRange(offset, length, signal?)`.
-Pass this source directly to Arrow IPC, Avro or Parquet readers. Each request
+Pass this source directly to readers that use `readRange`, such as Arrow IPC
+and Avro. Use `asRangeFile(source)` for readers that call `read(offset, length)`,
+including Parquet 0.4.0. Each request
 uses a zero-based byte offset and a byte count. For example, `readRange(3, 2)`
 returns the same bytes as the HTTP range `bytes=3-4`.
+
+For repeated footer checks or projected columns, set a cache budget per
+snapshot. This example keeps up to two 64 KiB blocks. Concurrent reads can
+share a block while it loads. Each caller gets an independent result.
+
+```ts
+import { asRangeFile, openRangeSource } from 's3-typescript/storage';
+import { readParquet, readParquetMetadata } from 'parquet-typescript';
+
+await using source = await openRangeSource(store, { bucket, key }, { cacheBytes: 128 * 1024 });
+const file = asRangeFile(source);
+const metadata = await readParquetMetadata(file);
+const rows = await readParquet(file, { columns: ['id', 'region'] });
+```
+
+The default `cacheBytes: 0` reads each range directly. A positive budget
+uses blocks of up to 64 KiB and evicts the least recently used block first.
+Larger reads go straight to storage. Closing the source releases its cache.
 
 Supply `{ signal }` at open time to cancel all reads or pass a signal to
 `readRange` for a single request. Both `await using` and `await source.close()`

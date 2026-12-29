@@ -14,7 +14,7 @@ import {
   ListPartsCommand, PutObjectCommand, S3Client, UploadPartCommand, UploadPartCopyCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { createS3Server, FileObjectStore } from '../dist/index.js';
+import { createS3Server, FileObjectStore, openRangeSource } from '../dist/index.js';
 
 const credentials = { accessKeyId: 'EXAMPLEKEY', secretAccessKey: 'example-secret' };
 let server;
@@ -103,6 +103,25 @@ test('publishes conditional writes atomically and supports compare-and-swap', as
   await put(Bucket, Key, Buffer.from('next'), { IfMatch: original.ETag });
   await assert.rejects(send(new DeleteObjectCommand({ Bucket, Key, IfMatch: original.ETag })), status(412));
   assert.equal((await get(Bucket, Key)).bytes.toString(), 'next');
+});
+
+test('an SDK overwrite keeps cached and fresh ranges on the same open snapshot', async () => {
+  const Bucket = 'projected-reads';
+  const Key = 'sales %2F #1/receipt+Å.parquet';
+  const input = Buffer.alloc(80_000, 0x33);
+  input.write('PAR1', 0);
+  input.write('PAR1', input.length - 4);
+  await createBucket(Bucket);
+  await put(Bucket, Key, input);
+  const source = await openRangeSource(store, { bucket: Bucket, key: Key }, { cacheBytes: 131_072 });
+  try {
+    const footer = await source.readRange(input.length - 8, 8);
+    assert.deepEqual(Buffer.from(footer), (await get(Bucket, Key, { Range: 'bytes=-8' })).bytes);
+    await put(Bucket, Key, Buffer.from('new'));
+    assert.deepEqual(Buffer.from(await source.readRange(0, 4)), input.subarray(0, 4));
+    assert.deepEqual(await source.readRange(input.length - 8, 8), footer);
+    assert.equal((await get(Bucket, Key)).bytes.toString(), 'new');
+  } finally { await source.close(); }
 });
 
 test('lists prefixes and paginates logical entries', async () => {

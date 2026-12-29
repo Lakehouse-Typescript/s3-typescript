@@ -1,4 +1,4 @@
-export { openRangeSource, type RangeSource } from './storage/range-source.js';
+export { asRangeFile, openRangeSource, type RangeSource, type RangeSourceOptions } from './storage/range-source.js';
 export { FileObjectStore, type FileObjectStoreOptions, type VerificationReport } from './storage/file-store.js';
 export type { EventTargets } from './storage/notifications.js';
 export type { ReplicationResult, ReplicationScan, ReplicationTargets } from './storage/replication.js';

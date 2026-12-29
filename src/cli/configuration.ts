@@ -63,12 +63,15 @@ Services
                                   and /leader, which only answers 200 on the leader of a cluster
   --request-log                   Write every request to standard output as a line of JSON
 
-  --help                          Show this help
+  -h, --help                      Show this help
   --version                       Show the package version
 
 Without a credentials file, set S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY.
 Every option can also come from the environment: --data-dir from S3_DATA_DIR,
 --trust-proxy from S3_TRUST_PROXY=true, and so on. Options win over the environment.
+
+Example:
+  ${cliName} verify --data-dir ./data
 `;
 
 const optionTypes = {

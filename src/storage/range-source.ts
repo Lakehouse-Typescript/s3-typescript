@@ -1,4 +1,5 @@
 import { S3Error } from '../protocol/errors.js';
+import { blockBytes } from './blob-files.js';
 import type { ObjectRead, ObjectStore, OpenObject } from './types.js';
 
 export interface RangeSource {
@@ -8,13 +9,26 @@ export interface RangeSource {
   [Symbol.asyncDispose](): Promise<void>;
 }
 
+export interface RangeSourceOptions {
+  readonly signal?: AbortSignal;
+  readonly dataKey?: Uint8Array;
+  /** Per-snapshot budget for reusing small reads. Zero by default. */
+  readonly cacheBytes?: number;
+}
+
+/** Adapt a byte-count source for readers such as Parquet that call read(offset, length). */
+export function asRangeFile(source: Pick<RangeSource, 'size' | 'readRange'>) {
+  return { size: source.size, read: source.readRange.bind(source) };
+}
+
 /** Pin one object snapshot until close, including while the key is replaced. */
 export async function openRangeSource(
   store: Pick<ObjectStore, 'openObject'>,
   address: ObjectRead,
-  { signal, dataKey }: { readonly signal?: AbortSignal; readonly dataKey?: Uint8Array } = {},
+  { signal, dataKey, cacheBytes = 0 }: RangeSourceOptions = {},
 ): Promise<RangeSource> {
   signal?.throwIfAborted();
+  if (!Number.isSafeInteger(cacheBytes) || cacheBytes < 0) throw new RangeError('Invalid range cache size');
   let object: OpenObject;
   try {
     object = await store.openObject(address);
@@ -32,13 +46,17 @@ export async function openRangeSource(
     throw new S3Error('InvalidRange', 'Object length exceeds the supported byte range');
   }
 
+  const cache = cacheBytes ? new BlockCache(cacheBytes, size, object, dataKey, signal) : undefined;
   let pending = 0;
   let drained: (() => void) | undefined;
   let closing: Promise<void> | undefined;
   const close = () => closing ??= new Promise<void>(resolve => {
     if (pending === 0) resolve();
     else drained = resolve;
-  }).then(() => object.close());
+  }).then(() => {
+    cache?.clear();
+    return object.close();
+  });
   return {
     size,
     async readRange(offset, length, request) {
@@ -53,6 +71,7 @@ export async function openRangeSource(
       // A storage callback can start closing as soon as read() is called.
       pending++;
       try {
+        if (cache && length <= cache.width) return await cache.read(offset, length, active);
         return await readBytes(object, offset, length, dataKey, active);
       } finally {
         if (--pending === 0) drained?.();
@@ -62,6 +81,54 @@ export async function openRangeSource(
     close,
     [Symbol.asyncDispose]: close,
   };
+}
+
+// File-backed range reads already fetch a complete block to check its CRC.
+// Keep those bytes private to the pinned object, including while a read is in flight.
+class BlockCache {
+  readonly width: number;
+  private readonly capacity: number;
+  private readonly blocks = new Map<number, Promise<Uint8Array>>();
+
+  constructor(
+    budget: number, private readonly size: number, private readonly object: OpenObject,
+    private readonly dataKey?: Uint8Array, private readonly signal?: AbortSignal,
+  ) {
+    this.width = Math.min(blockBytes, budget);
+    this.capacity = Math.floor(budget / this.width);
+  }
+
+  clear(): void { this.blocks.clear(); }
+
+  private block(start: number): Promise<Uint8Array> {
+    let page = this.blocks.get(start);
+    if (page) {
+      this.blocks.delete(start);
+    } else {
+      if (this.blocks.size === this.capacity) this.blocks.delete(this.blocks.keys().next().value!);
+      // The source signal controls shared I/O. Each caller checks its own signal separately.
+      page = readBytes(this.object, start, Math.min(this.size - start, this.width), this.dataKey, this.signal);
+      page.catch(() => {
+        if (this.blocks.get(start) === page) this.blocks.delete(start);
+      });
+    }
+    this.blocks.set(start, page);
+    return page;
+  }
+
+  async read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array> {
+    const bytes = new Uint8Array(length);
+    for (let copied = 0; copied < length;) {
+      const position = offset + copied;
+      const within = position % this.width;
+      const page = await this.block(position - within);
+      signal?.throwIfAborted();
+      const slice = page.subarray(within, within + length - copied);
+      bytes.set(slice, copied);
+      copied += slice.length;
+    }
+    return bytes;
+  }
 }
 
 async function readBytes(

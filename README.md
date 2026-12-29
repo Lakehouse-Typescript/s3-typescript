@@ -1,12 +1,14 @@
-# S3 TypeScript — Self-hosted S3 object storage for Node.js
+# S3 TypeScript
 
-Store and retrieve objects with the AWS CLI or SDKs. The TypeScript server supports bucket versioning, replication, encryption and S3 Select. Run a local store, embed it in an application or use a three-, five- or seven-node cluster.
+Store files on your own machines and access them with the AWS CLI or SDKs. Run the S3 server inside a Node.js application, on its own or in a cluster of three, five or seven nodes.
+
+The server supports bucket versioning, replication, encryption and S3 Select.
 
 Node.js `^22.22.3 || ^24.15.0 || >=25.8.1` · [`s3-typescript` on npm](https://www.npmjs.com/package/s3-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/s3-typescript/blob/main/FEATURES.md) · [Storage and operations](docs/usage.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 ## Quick start
 
-In a new directory, start a loopback server with a fresh key. Use a shell with OpenSSL and the AWS CLI installed.
+Start in a new directory with OpenSSL and the AWS CLI installed. These commands generate a local key and start the server in the background. Objects go in `./data`.
 
 ```sh
 npm install --global s3-typescript
@@ -16,7 +18,7 @@ s3 serve --data-dir ./data &
 server_pid=$!
 ```
 
-Once the server listens on `http://127.0.0.1:9000`, run these commands in the same shell.
+When the server is listening on `http://127.0.0.1:9000`, point the AWS CLI at it from the same shell. Create a bucket, upload `event.txt` and read it back.
 
 ```sh
 export AWS_ACCESS_KEY_ID="$S3_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$S3_SECRET_ACCESS_KEY"
@@ -27,7 +29,14 @@ aws s3 cp event.txt s3://lakehouse/event.txt
 aws s3 cp s3://lakehouse/event.txt -
 ```
 
-The last command prints `first event`. Keep the server running for the SDK example, then stop it with `kill "$server_pid"` and `wait "$server_pid"`.
+The final `-` sends the file to your terminal, which prints `first event`. Leave the server running for the AWS SDK example below.
+
+When you finish, stop the server in the same shell.
+
+```sh
+kill "$server_pid"
+wait "$server_pid"
+```
 
 ## Library
 
@@ -57,7 +66,7 @@ try {
 }
 ```
 
-A range includes both endpoints. The first five bytes spell `first`.
+The range `bytes=0-4` includes both endpoints, so it reads the five letters in `first`.
 
 </details>
 
@@ -91,7 +100,7 @@ async function close() {
 process.once('SIGTERM', () => void close());
 ```
 
-The following examples use TypeScript with explicit resource management. Create a bucket and write a text object.
+Close the embedded server before opening the same store directly. The next example uses TypeScript with explicit resource management to create a bucket and write a text object.
 
 ```ts
 import { FileObjectStore, objectBody, S3Error } from 's3-typescript';
@@ -108,7 +117,7 @@ try {
 }
 ```
 
-Read the first four bytes from one snapshot.
+Use this helper to read up to four bytes from a single snapshot.
 
 ```ts
 import { openRangeSource, type ObjectStore } from 's3-typescript/storage';
