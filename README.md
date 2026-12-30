@@ -4,7 +4,7 @@ Store files on your own machines and access them with the AWS CLI or SDKs. Run t
 
 The server supports bucket versioning, replication, encryption and S3 Select.
 
-Node.js `^22.22.3 || ^24.15.0 || >=25.8.1` · [`s3-typescript` on npm](https://www.npmjs.com/package/s3-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/s3-typescript/blob/main/FEATURES.md) · [Storage and operations](docs/usage.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
+Node.js `^22.22.3 || ^24.15.0 || >=25.8.1` · [`s3-typescript` on npm](https://www.npmjs.com/package/s3-typescript) · [Quick start](#quick-start) · [CLI](#command-line) · [Features](https://github.com/Lakehouse-Typescript/s3-typescript/blob/main/FEATURES.md) · [Storage and operations](docs/usage.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 ## Quick start
 
@@ -151,5 +151,11 @@ its two slots. Pick the per-target value with the total outbound capacity
 in mind.
 
 </details>
+
+## Command line
+
+Use `s3 --help` for options and `s3 --version` to check the installed version.
+
+Use `verify --data-dir ./data` to check the store created above. The [shipment replay](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs/blob/main/docs/guides/shipment-replay.md) shows how an object version lets two readers reopen the same export after a later upload.
 
 [Access keys](docs/usage.md#access-keys) · [Encryption](docs/usage.md#encryption) · [Clusters](docs/usage.md#cluster) · [Replication](docs/usage.md#replication) · [S3 compatibility](docs/compatibility.md)
