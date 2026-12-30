@@ -117,16 +117,25 @@ try {
 }
 ```
 
-Use this helper to read up to four bytes from a single snapshot.
+Use `readHeader` to read up to four bytes from the latest object. To repeat that read on another worker, save the JSON receipt from `reader.snapshot` with the job. The local store and [OpenDAL](https://github.com/Lakehouse-Typescript/opendal-typescript) can reopen each other's receipts with the same bucket and root.
 
 ```ts
-import { openRangeSource, type ObjectStore } from 's3-typescript/storage';
+import { createSnapshotReader, openRangeSource, type ObjectStore, type ObjectVersion } from 's3-typescript/storage';
 
 async function readHeader(store: ObjectStore, bucket: string, key: string) {
   await using source = await openRangeSource(store, { bucket, key });
   return source.readRange(0, Math.min(4, source.size));
 }
+
+async function readPublishedHeader(store: ObjectStore, version: ObjectVersion) {
+  const reader = createSnapshotReader(store, { bucket: 'reports', root: 'daily' });
+  const saved = JSON.stringify(reader.snapshot(version));
+  await using source = await reader.openSnapshot(JSON.parse(saved));
+  return source.readRange(0, Math.min(4, source.size));
+}
 ```
+
+Use a trusted store and select the storage root in your application. Versioned receipts keep reading the selected revision while it is retained. For mutable keys, the reader checks the strong ETag and size on the same handle that serves the bytes.
 
 </details>
 

@@ -1,3 +1,4 @@
+export { createSnapshotReader, type ObjectSnapshot, type SnapshotReader, type SnapshotReaderOptions } from './storage/snapshots.js';
 export { asRangeFile, openRangeSource, type RangeSource, type RangeSourceOptions } from './storage/range-source.js';
 export { FileObjectStore, type FileObjectStoreOptions, type VerificationReport } from './storage/file-store.js';
 export type { EventTargets } from './storage/notifications.js';

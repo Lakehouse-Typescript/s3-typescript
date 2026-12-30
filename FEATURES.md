@@ -6,6 +6,7 @@
 
 - Run an S3 endpoint on one machine or embed the server and store in a Node.js application.
 - Upload files with the AWS CLI and read byte ranges through an S3 client.
+- Save a versioned object as JSON and reopen it in an embedded store or an OpenDAL worker.
 
 ## Protect stored data
 
