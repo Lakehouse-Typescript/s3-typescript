@@ -29,34 +29,34 @@ Storage class transitions update the object’s label and client permissions whi
 
 ## Ceph s3-tests
 
-The [Ceph S3 test suite](https://github.com/ceph/s3-tests) recorded 1,278 passes, 134 failures and 89 skips in `test_s3.py`. The same checks passed when routed through a follower in a three-node cluster. The table groups the failures by AWS behavior, Ceph-specific extensions and operations outside the supported set.
+The [Ceph S3 test suite](https://github.com/ceph/s3-tests) recorded 1,278 passes, 134 differences from the expected results and 89 skips in `test_s3.py`. The same checks passed through a follower in a three-node cluster. The table groups the 134 differences by AWS behavior, Ceph extensions and API coverage.
 
 | Tests | Number | Compatibility notes |
 | --- | --- | --- |
 | Bucket logging | 39 | Ceph-specific logging extensions, policies and error codes |
 | `copy_part_enc` with a customer key and 8 MiB | 36 | Ceph expects the key on completion even when the checksum algorithm is omitted |
-| `lifecycle_transition_encrypted` to a warmer class | 12 | AWS refuses transitions to STANDARD, and from ONEZONE_IA to STANDARD_IA |
-| `lifecycle_expiration_*` with several conditions | 6 | AWS refuses several conditions outside `And` |
+| `lifecycle_transition_encrypted` to a warmer class | 12 | AWS rejects transitions to STANDARD and from ONEZONE_IA to STANDARD_IA |
+| `lifecycle_expiration_*` with several conditions | 6 | AWS requires `And` for multiple conditions |
 | Usage, unordered listings, tenants, anonymous ListBuckets | 8 | Only in Ceph |
 | `*_get_part` | 5 | AWS answers 416 InvalidPartNumber, the tests want 400 InvalidPart |
-| `delete_object*_if_match` | 3 | AWS answers 404 for a missing object, the tests want 204 |
+| `delete_object*_if_match` | 3 | AWS returns 404 for an absent object. Ceph expects 204 |
 | `object_raw_*` with a wrong expiry | 3 | AWS answers 400 AuthorizationQueryParametersError, the tests want 403 |
 | `put_excess_tags`, `sse_kms_no_key`, `encryption_sse_c_other_key`, `object_checksum_*` | 6 | Other error codes than those of AWS, or an error where AWS uses its default key |
 | `bucket_policy_*` | 3 | AWS policy validation, required request tags and bucket-owner exemptions |
-| `bucket_recreate_*_acl`, `bucket_listv2_continuationtoken_empty` | 3 | Creating a bucket that you own succeeds in us-east-1, and AWS refuses an empty token |
+| `bucket_recreate_*_acl`, `bucket_listv2_continuationtoken_empty` | 3 | Creating a bucket that you own succeeds in us-east-1, and AWS requires a nonempty continuation token |
 | `delete_marker_*` | 2 | Expect `x-amz-delete-marker: false`, a header that AWS only sends when it is true |
 | `object_set_get_unicode_metadata`, `object_read_unreadable`, `bucket_list_prefix_unreadable` | 3 | The client library decodes the answer differently, or the key is valid after all |
 | `post_object_tags_anonymous_request` | 1 | Would let anonymous visitors set tags |
 | `get_object_torrent` | 1 | Use `GetObject` for direct downloads. Torrent delivery is outside the object API. |
 | `list_buckets_paginated`, `atomic_*` | 3 | Pass alone on an empty server and over HTTPS. The suite runs them in parallel with others and over HTTP |
 
-In the other files of the suite, `test_headers.py` gives 38 passed and 10 failed tests, where the client library repairs the header that the test had broken.
+In `test_headers.py`, 38 checks pass. The other 10 differ because the client library normalizes the test headers before sending them.
 
 `test_s3select.py` passes 28 of 34 checks using the suite’s nonempty-result comparisons, and 24 of 34 with strict comparisons. The differences cover Ceph SQL behavior for aliases of columns in `WHERE`, `FROM stdin`, ranges such as `[y-z]` in `LIKE`, lists that unfold on their own, `null` for empty fields, quotation marks in the middle of a field, and the texts of its errors.
 
-`test_iam.py` and `test_sts.py` give 56 passed and 70 failed tests as they are. Most of the failures come from the setup that they expect: the users, ARNs and tenants of Ceph, and an identity provider without TLS. Adapted to accounts of AWS and to Keycloak over HTTPS, they give this:
+With the original fixtures, `test_iam.py` and `test_sts.py` record 56 passes and 70 differences. Most come from the Ceph user, ARN and tenant setup and a plain HTTP identity provider. The following results use AWS accounts and Keycloak over HTTPS.
 
-| Tests | Passed | Why the others fail |
+| Tests | Passed | Compatibility notes |
 | --- | --- | --- |
 | Users of one account with their policies, and roles | 34 of 36 | Only Ceph behaves like that: status 200 for DeleteObjectTagging, where AWS answers 204, and a bucket for a user without permissions |
 | Web identities | 19 of 27 | Multivalued tags, duplicate tag keys and the Ceph-specific condition key `s3:ResourceTag` |
@@ -76,12 +76,14 @@ These were run against the server over HTTP and over HTTPS, with transfers in bo
 | Credentials per table of iceberg-typescript | Assumes a role with a policy for one table, then reads and writes with it |
 | Delta Lake (delta-rs 1.7) | 40 concurrent commits with conditional writes, compaction |
 | PyIceberg 0.12, PyArrow 27, DuckDB 2.0, obstore 0.12, s3fs | Tables and partitioned Parquet, conditional writes, ranges |
-| Spark 4.3 with Hadoop S3A 3.4 | 2 million rows with the default committer and 700,000 with the magic committer, which leaves no `__magic` objects or open uploads, partitions, overwrite and append, a file of 170 MB in parts of 5 MB read back in ranges, renames and deletions of directories, CSV, listings v1 and v2, a versioned bucket where an old reader keeps its version |
+| Spark 4.3 with Hadoop S3A 3.4 | 2 million rows with the default committer and 700,000 with the magic committer, which cleans up every `__magic` object and closes all uploads, partitions, overwrite and append, a file of 170 MB in parts of 5 MB read back in ranges, renames and deletions of directories, CSV, listings v1 and v2, a versioned bucket where an old reader keeps its version |
 
 - `s3cmd cp` and `s3cmd modify` set an ACL after each copy. Buckets with default settings refuse that, like at AWS. Use `--acl-private`.
 - For rclone uploads, use HTTPS with `provider = AWS`. Choose `provider = Other` for either HTTP or HTTPS.
 
-## Broken requests and random policies
+<a id="broken-requests-and-random-policies"></a>
+
+## Request validation and policy coverage
 
 `test/fuzz.test.mjs` breaks requests at random:
 
@@ -89,7 +91,7 @@ These were run against the server over HTTP and over HTTPS, with transfers in bo
 - object and bucket requests with odd headers and query parameters
 - random SQL for S3 Select, over CSV and JSON
 - calls of IAM and STS with random parameters, policies and permissions boundaries, and requests with the keys and sessions that come out of them
-- tokens of an identity provider with random claims, and tokens that are expired, not valid yet, from another issuer, for another audience, unsigned, signed with the public key as a secret or changed after signing
+- tokens of an identity provider with random claims, and tokens that are past their expiration, before their validity period, from another issuer, for another audience, unsigned, signed with the public key as a secret or changed after signing
 
 Each request must receive a response below HTTP 500 within ten seconds, with a clean server error log. The server must reject invalid tokens before creating a session.
 
@@ -101,7 +103,7 @@ The suite also compares access decisions before and after random user and bucket
 
 `SelectObjectContent` knows the SQL that AWS documents: `WHERE`, `LIMIT`, the aggregate functions, `CASE`, `CAST`, `LIKE`, `IN`, `BETWEEN`, and the functions for dates, strings and conditions. Every example of that documentation is a test. The readers are checked with files that PyArrow and Python write, in all encodings of Parquet, with lists, maps and structures in each other. Each row of 70 Parquet files of Spark 4.3, DuckDB 2.0, Polars 2.2, fastparquet 2026.11 and PyArrow 27, in every codec that each writes, came out as these programs read it.
 
-Queries run in threads of their own, one at a time in each, on up to four threads, as far as half of the cores and half of the memory go. A query can take about 1.3 GB, and fails with `OverMaxRecordSize` if it needs more. Accounts take turns. Up to 100 queries of an account wait, and 200 in all, and then clients get `503 Busy`. So does a query that has run for more than a minute while somebody of another account has waited for 30 seconds, if there is no other thread. A query ends when its client leaves.
+Each thread runs one query at a time. The server uses up to four threads within half of the CPU cores and half of the memory. Each query has a memory budget of about 1.3 GB. Queries that exceed this memory budget return `OverMaxRecordSize`. Accounts take turns, with room for 100 queued queries per account and 200 overall. Further requests return `503 Busy`. When every thread is busy, a query running for more than a minute also returns `503 Busy` if another account has waited for 30 seconds. Queries end when the client disconnects.
 
 It differs from AWS in this:
 
@@ -109,7 +111,7 @@ It differs from AWS in this:
 - JSON of the type DOCUMENT may have values of up to 16 MB. All other records have the limit of 1 MB that AWS has.
 - Parquet can also be compressed with Brotli, ZSTD and LZ4, in a block or as Hadoop writes it.
 - Times in 12 bytes (INT96), which Spark and Impala write, come out with nanoseconds.
-- In a CSV file without header names, text in double quotation marks that can be no column counts as a string, as in Ceph. AWS wants single quotation marks.
+- For a CSV file with positional columns, double-quoted text that matches zero column names counts as a string, as in Ceph. For AWS compatibility, use single quotes.
 - The quotation mark escapes itself unless the request names another `QuoteEscapeCharacter`.
 - Divisions without an exact result have 38 digits.
 
@@ -118,16 +120,16 @@ It differs from AWS in this:
 - Bucket names are unique per server or cluster, and creating a bucket that you own already succeeds, as in us-east-1.
 - `If-None-Match` on a write also accepts entity tags. AWS accepts only `*`.
 - DeleteObjects works without `Content-MD5` or a checksum.
-- Lifecycle rules move small objects to other classes too, unless the configuration asks for `all_storage_classes_128K`. AWS has not done that by default since September 2024.
-- Metadata outside ASCII comes back as the UTF-8 bytes that were sent, not in the encoding of RFC 2047.
+- Lifecycle rules also move small objects by default. Choose `all_storage_classes_128K` to match the AWS default introduced in September 2024.
+- Metadata outside ASCII round-trips as the original UTF-8 bytes. Clients expecting RFC 2047 can apply that encoding when reading the response.
 - Policies refer to users and roles by ARN. A user with the name of a deleted one gets what bucket policies and trust policies still allow it. AWS remembers who was meant.
 - `NotPrincipal` makes an exception for exactly whom it names. The ARN of an account stands for its root there, and a session needs its own ARN, as the guide of AWS advises.
-- KMS keys come from a file and have no policies. Whoever may write an object can choose any of them, unless a policy limits `s3:x-amz-server-side-encryption-aws-kms-key-id`, and whoever may read it needs no other permission.
+- The service uses file-backed KMS keys and authorizes reads and writes at the object level. Writers can choose any key by default. To narrow that choice, set a policy on `s3:x-amz-server-side-encryption-aws-kms-key-id`. Object read permission alone grants read access to the encrypted data.
 - Organizations and VPCs are outside this deployment model. Conditions such as `aws:PrincipalOrgID` and `aws:SourceVpce` always evaluate with absent keys.
 - An assumed role ends together with the access key that asked for it. At AWS it goes on until it expires.
-- The operator lists the identity providers that accounts may use. Thumbprints are stored but not used, because the server checks the certificate of the provider. Trust policies can test every claim of a token, not only the ones that AWS picks for each provider.
+- The operator lists the identity providers that accounts may use. The server stores thumbprints for reference and verifies the provider certificate directly. Trust policies can test every token claim, including claims beyond the AWS selection for each provider.
 - STS and IAM take a signature that leaves out the body over HTTPS only. boto3 sends those with `signature_version='s3v4'`, which is meant for S3.
-- Inventories come within minutes after a setting is new or changed, then every day or every Sunday (UTC). There are no fields for event holds. The policy of the destination has to let in `s3.amazonaws.com`, as at AWS.
+- Inventories come within minutes after a setting is new or changed, then every day or every Sunday (UTC). Track event holds separately from inventory fields. The policy of the destination has to let in `s3.amazonaws.com`, as at AWS.
 - Metrics configurations feed Prometheus. Delete requests skip tag lookup, so filters that require object tags exclude deletions.
 - TagResource, UntagResource and ListTagsForResource of S3 Control work for buckets. AWS clients put the account number in front of the host name for them, so `111111111111.s3.example.com` has to lead to the server too.
 - Notifications go to webhooks in place of SQS, SNS and Lambda. The JSON is the same.
@@ -135,4 +137,4 @@ It differs from AWS in this:
 - A preflight request can ask for up to 100 different headers.
 - The operator’s file selects the destination servers and supplies their access keys. Grant those keys ordinary write permissions alongside `s3:ReplicateObject` and related replication permissions. The configuration’s role field is informational, and replication events are outside the notification set. Legacy rules with an omitted filter include delete markers and allow an omitted priority.
 - The root of an account may assume roles. AWS allows that only to users and other roles.
-- GetSessionToken allows sessions of up to 36 hours to the root of an account too, not just one hour.
+- GetSessionToken allows root sessions of up to 36 hours, compared with the one-hour AWS maximum for root.

@@ -151,7 +151,7 @@ The nodes talk to each other over the ports in the file, encrypted and authentic
 
 - **Clients.** Every node answers every request. Put a load balancer in front that uses the nodes whose `/health` on the admin port answers 200, which are those that can reach a leader. Reads come from the node itself, after a short question to the one that leads. Writes are passed on to that one, which costs time. `/leader` answers 200 only there, if the load balancer can send writes to a node of their own.
 - **Failures.** If the leader is lost, another one takes over within a few seconds. New requests wait for that for up to 15 seconds. Those that the lost node was working on get the status 503, and clients send them again. A node that is stopped with SIGTERM hands over first, in a fraction of a second. So update one node after the other, and wait for `/health` in between.
-- **Quorum recovery.** While a majority is unavailable, reads and writes return HTTP 503 (`ServiceUnavailable`). A write may already have committed. Check its outcome when the majority recovers.
+- **Quorum recovery.** While the cluster restores its majority, reads and writes return HTTP 503 (`ServiceUnavailable`). A write may already have committed. Check its outcome when the majority recovers.
 - **Clocks.** Keep clocks in sync for signatures, lifecycle rules and locks. Elections run independently of wall time.
 - **A new machine.** Start it under the name of the lost one with an empty data directory. If its address has changed, change it in the file of every node and restart them one after the other. The node copies everything, and `s3_cluster_missing_files` in `/metrics` falls to 0. Wait for that before you take away another one.
 - **Backups.** Restore a backup into a **new cluster**. Rejoining an existing cluster with an older copy would roll back changes the node already acknowledged. Use an empty data directory for a replacement node.
@@ -393,7 +393,7 @@ npm run test:fuzz
 npm run test:lakehouse
 ```
 
-`npm run test:power` needs Linux and a C compiler. `npm run test:network` runs clusters of three, five and seven nodes on network stacks of their own, with lost packets, pulled cables and failures in one direction. It needs Linux, root, `iproute2` and `nftables`. `npm run test:fuzz` covers about 100,000 cases with malformed requests and randomized policies. The regular `npm test` suite covers 2,000 of those cases. [What they check](compatibility.md#broken-requests-and-random-policies). `FUZZ_SEED` changes them. `npm run test:lakehouse` needs built checkouts of `iceberg-typescript`, `iceberg-catalog`, `delta-typescript` and `lance-typescript` next to this one, or in `S3_PLATFORM_LAKEHOUSE_ROOT`.
+`npm run test:power` needs Linux and a C compiler. `npm run test:network` runs clusters of three, five and seven nodes on network stacks of their own, with packet loss, cable disconnects and one-way interruptions. It needs Linux, root, `iproute2` and `nftables`. `npm run test:fuzz` covers about 100,000 cases with malformed requests and randomized policies. The regular `npm test` suite covers 2,000 of those cases. [What they check](compatibility.md#request-validation-and-policy-coverage). `FUZZ_SEED` changes them. `npm run test:lakehouse` needs built checkouts of `iceberg-typescript`, `iceberg-catalog`, `delta-typescript` and `lance-typescript` next to this one, or in `S3_PLATFORM_LAKEHOUSE_ROOT`.
 
 ### Check metadata recovery
 
