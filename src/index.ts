@@ -1,6 +1,6 @@
 export * from './http-api.js';
 
-export type { S3Action } from './iam/actions.js';
+export type { S3Action, BucketAction, ObjectAction } from './iam/actions.js';
 export {
   createAccount, createStaticAuthenticator, type AccessCredential, type AccessGrant, type AccountConfiguration, type AuthenticatorOptions, type RoleConfiguration,
   type StaticAccessKey, type StaticAuthenticator, type StaticConfiguration,
