@@ -1,6 +1,6 @@
 {
   "name": "s3-typescript",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "description": "Host S3-compatible object storage in Node.js with a TypeScript server that supports versioning, replication, and S3 Select.",
   "homepage": "https://github.com/Lakehouse-Typescript/s3-typescript#readme",
   "bugs": {
