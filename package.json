@@ -57,6 +57,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "cli": "node dist/bin.js",
     "build": "node scripts/clean.mjs && tsc -p tsconfig.json",
     "postbuild": "node scripts/prepare-bin.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",

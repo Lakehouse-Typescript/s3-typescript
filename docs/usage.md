@@ -1,6 +1,6 @@
 # S3 TypeScript — Storage and operations
 
-[Project and setup](../README.md)
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md)
 
 The `s3` command replaces `s3-platform` and also runs as `s3-ts` and `s3-typescript`. Use `s3 --help` for the full list of options. Each option also has an environment variable, such as `S3_DATA_DIR` for `--data-dir`.
 

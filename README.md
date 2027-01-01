@@ -8,7 +8,7 @@ Node.js `^22.22.3 || ^24.15.0 || >=25.8.1` · [`s3-typescript` on npm](https://w
 
 ## Quick start
 
-Start in a new directory with OpenSSL and the AWS CLI installed. These commands generate a local key and start the server in the background. Objects go in `./data`.
+Connect the AWS CLI to a local object store. Start in a new directory with OpenSSL and the AWS CLI installed. These commands generate a local key and start the server in the background. Objects go in `./data`.
 
 ```sh
 npm install --global s3-typescript
@@ -163,7 +163,7 @@ in mind.
 
 ## Command line
 
-Use `s3 --help` for options and `s3 --version` to check the installed version.
+Run `s3 --help` to see available options. Run `s3 --version` to check the installed version.
 
 Use `verify --data-dir ./data` to check the store created above. The [shipment replay](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs/blob/main/docs/guides/shipment-replay.md) shows how an object version lets two readers reopen the same export after a later upload.
 
@@ -171,7 +171,18 @@ Use `verify --data-dir ./data` to check the store created above. The [shipment r
 
 ## Install from source
 
-From the repository root, install this checkout in a temporary project. The last command prints the version of the installed `s3` CLI.
+### Run the local CLI
+
+After `npm install` and `npm run build` in the repository root, use these commands to see the options and version for `s3`.
+
+```sh
+npm run --silent cli -- --help
+npm run --silent cli -- --version
+```
+
+### Test the npm archive
+
+Pack the checkout and install the archive in a temporary project. The final command prints the version of `s3` from that project.
 
 ```sh
 npm install

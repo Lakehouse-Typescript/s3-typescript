@@ -64,7 +64,7 @@ Services
   --request-log                   Write every request to standard output as a line of JSON
 
   -h, --help                      Show this help
-  --version                       Show the package version
+  --version                       Print the installed version
 
 Without a credentials file, set S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY.
 Every option can also come from the environment: --data-dir from S3_DATA_DIR,

@@ -1,5 +1,9 @@
 # S3 compatibility
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](usage.md)
+
+[Operations](#operations) · [Ceph s3-tests](#ceph-s3-tests) · [Clients](#clients) · [Request validation and policy coverage](#request-validation-and-policy-coverage) · [S3 Select](#s3-select) · [AWS client behavior](#aws-client-behavior)
+
 Choose an S3 operation, check its options, and see the results of the compatibility suites.
 
 ## Operations
