@@ -428,3 +428,20 @@ test('stops when the client leaves, and serves many queries in turn', async () =
   const refused = many.filter(({ status }) => status !== 200);
   assert.ok(refused.length > 0 && refused.length < 50 && refused.every(({ status, text }) => status === 503 && errorCode(text) === 'Busy'), refused[0]?.text);
 });
+
+test('scan ranges finish a record beyond a read boundary and keep an unterminated tail', async () => {
+  const ScanRange = { Start: 0, End: 1 };
+  const long = 'x'.repeat(800000);
+  assert.equal(await query('SELECT * FROM S3Object', long + '\nnext\n', { ScanRange }), long + '\n');
+  const input = { CSV: { RecordDelimiter: '\r\n' } };
+  assert.equal(await query('SELECT * FROM S3Object', 'abcdef', { ScanRange, input }), 'abcdef\n');
+});
+
+test('JSON membership preserves null and CSV NULLIF uses comparison coercion', async () => {
+  const data = '{"tags":[null,1]}\n';
+  const sql = 'SELECT 5 IN s.tags AS a, 5 NOT IN s.tags AS b, 1 IN s.tags AS c FROM S3Object s';
+  assert.deepEqual(JSON.parse(await query(sql, data, { input: lines, ...json })), { a: null, b: null, c: true });
+  assert.equal(await query('SELECT * FROM S3Object s WHERE 5 NOT IN s.tags', data, { input: lines, ...json }), '');
+  const csv = await query('SELECT NULLIF(_1, 0) AS a, NULLIF(0, _1) AS b FROM S3Object', '0\n7\n', json);
+  assert.deepEqual(csv.trim().split('\n').map(line => JSON.parse(line)), [{ a: null, b: null }, { a: '7', b: 0 }]);
+});

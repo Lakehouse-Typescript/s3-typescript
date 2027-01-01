@@ -316,7 +316,13 @@ class Compiler<Row> {
         const [value, all] = [operand.evaluate(row), list(row)];
         if (isNothing(value) || isNothing(all)) return null;
         if (!(all instanceof Tree && Array.isArray(all.content))) return fail('InvalidDataType', `IN needs a list, not ${quoted(all)}.`);
-        return all.content.some((item) => { const other = valueOf(item, all.json); return compareValues(operand.untyped ? adapted(value, other) : value, other) === 0; });
+        let unknown = false;
+        for (const item of all.content) {
+          const other = valueOf(item, all.json);
+          if (isNothing(other)) unknown = true;
+          else if (compareValues(operand.untyped ? adapted(value, other) : value, other) === 0) return true;
+        }
+        return unknown ? null : false;
       };
     }
     const tests = options.map((option) => comparison(operand, inner(option), '='));
@@ -348,7 +354,8 @@ class Compiler<Row> {
   }
 
   private call(name: FunctionName, list: readonly Expression[], inner: (expression: Expression) => Compiled<Row>): Evaluate<Row> {
-    const operands = list.map((item) => inner(item).evaluate);
+    const compiled = list.map(inner);
+    const operands = compiled.map(item => item.evaluate);
     if (name === 'utcnow') return () => this.now;
     if (name === 'coalesce') return (row) => {
       for (const operand of operands) { const value = operand(row); if (!isNothing(value)) return value; }
@@ -356,7 +363,11 @@ class Compiler<Row> {
     };
     if (name === 'nullif') return (row) => {
       const [value, other] = [operands[0]!(row), operands[1]!(row)];
-      return isNothing(value) || !isNothing(other) && compareValues(value, other) === 0 ? null : value;
+      if (isNothing(value)) return null;
+      if (isNothing(other)) return value;
+      const a = compiled[0]!.untyped && !compiled[1]!.untyped ? adapted(value, other) : value;
+      const b = compiled[1]!.untyped && !compiled[0]!.untyped ? adapted(other, value) : other;
+      return compareValues(a, b) === 0 ? null : value;
     };
     const apply = functions[name];
     return (row) => {

@@ -124,13 +124,14 @@ export async function readObject(context: RequestContext): Promise<void> {
     if (opened) assertNotArchived(info);
     const selection = select(context, info);
     const { range = { start: 0, end: info.size }, partCount } = selection;
+    const partial = selection.range && range.end > range.start;
     const headers = {
       ...await objectHeaders(context, bucket, info), ...selectedChecksums(context, info, selection), ...changed,
       'content-length': range.end - range.start,
-      ...(selection.range ? { 'content-range': `bytes ${range.start}-${range.end - 1}/${info.size}` } : {}),
+      ...(partial ? { 'content-range': `bytes ${range.start}-${range.end - 1}/${info.size}` } : {}),
       ...(partCount === undefined ? {} : { 'x-amz-mp-parts-count': partCount }),
     };
-    const status = selection.range ? 206 : 200;
+    const status = partial ? 206 : 200;
     if (!opened) { context.respond(status, headers); return; }
     await sendData(context.response, opened, range, () => { context.begin(status, headers); }, dataKey);
   } finally { await opened?.close(); }

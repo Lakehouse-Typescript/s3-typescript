@@ -476,15 +476,21 @@ export class ClusterNode implements FileCopies {
     for (const node of this.peers) this.transport.ask(node, `/files/${file}?term=${term}`, { method: 'DELETE' }).then((response) => { response.resume(); }, () => {});
   }
 
-  private async holder(file: string): Promise<{ node: string; size: number } | undefined> {
+  private async fetchFromPeers(file: string): Promise<boolean> {
+    let failure: unknown;
     for (const node of this.holders()) {
+      if (!this.options.missing.has(file)) return false;
+      this.closing.signal.throwIfAborted();
       try {
-        const response = await this.transport.ask(node, `/files/${file}`, { method: 'HEAD', timeoutMs: 3000 });
-        response.resume();
-        if (response.statusCode === 200) return { node, size: Number(response.headers['content-length']) };
-      } catch { /* Perhaps the next one answers. */ }
+        const response = await this.transport.ask(node, `/files/${file}`);
+        if (response.statusCode !== 200) { response.resume(); continue; }
+        if (!this.options.missing.has(file)) { response.destroy(); return false; }
+        try { await this.arrive(file, Infinity, response, fetchIdleMs); }
+        catch (error) { response.destroy(); throw error; }
+        return true;
+      } catch (error) { failure = error; }
     }
-    return;
+    throw failure ?? new Error('No node has the file');
   }
 
   async source(file: string): Promise<BlobSource | undefined> {
@@ -606,15 +612,7 @@ export class ClusterNode implements FileCopies {
   private async fetch(file: string): Promise<void> {
     const files = this.options.files();
     await this.arriving.get(file)?.done;
-    if (!await files.exists(file)) {
-      const holder = await this.holder(file);
-      if (!holder) throw new Error('No node has the file');
-      const response = await this.transport.ask(holder.node, `/files/${file}`);
-      if (response.statusCode !== 200) { response.resume(); throw new Error('The other node does not have the file any more'); }
-      // While this node asked, the object may have been deleted.
-      if (!this.options.missing.has(file)) { response.destroy(); return; }
-      await this.arrive(file, Infinity, response, fetchIdleMs);
-    }
+    if (!await files.exists(file) && !await this.fetchFromPeers(file)) return;
     // The copy of the other node may have been damaged. Then the file stays missing.
     try { await this.options.verify?.(file); } catch (error) { throw this.closing.signal.aborted ? error : new DamagedCopiesError(String(error), { cause: error }); }
     await this.options.writer.call('arrived', { files: [file] });

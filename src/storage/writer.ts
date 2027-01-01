@@ -470,7 +470,7 @@ export class MetadataWriter {
     }));
   }
 
-  private updateObject({ address, change: requested, bypassGovernance = false, origin, replicatedAt }: {
+  private updateObject({ address, ifGeneration, change: requested, bypassGovernance = false, origin, replicatedAt }: {
     address: ObjectAddress; change: ObjectChange;
   } & UpdateObjectOptions): ObjectVersion {
     const bucket = this.bucket(address.bucket);
@@ -484,6 +484,9 @@ export class MetadataWriter {
       found = this.find(bucket.id, key, address.versionId);
       if (!found) throw noSuchVersion(address.key, address.versionId);
       if (found.row.marker === 1) throw new S3Error('MethodNotAllowed', 'The specified method is not allowed against this resource.');
+    }
+    if (ifGeneration !== undefined && found.row.seq !== ifGeneration) {
+      throw new S3Error('PreconditionFailed', 'The object generation changed.');
     }
     const version = versionFromRow(found.row, found.latest, address.key);
     // Of the changes that two servers made to the same attribute, the last one counts on both of them.
@@ -529,8 +532,13 @@ export class MetadataWriter {
     if (known) return { versionId: known.versionId, deleteMarker: known.deleteMarker, changed: false };
     const key = keyBytes(input.key);
     const conditions = input.conditions ?? {};
-    const check = (row: Row | undefined) => row?.marker === 1 ? assertNoMarker(conditions) : assertWriteConditions(row &&
-      { etag: String(row.etag), lastModified: Number(row.modified), size: Number(row.size) }, conditions);
+    const check = (row: Row | undefined) => {
+      if (input.ifGeneration !== undefined && row?.seq !== input.ifGeneration) {
+        throw new S3Error('PreconditionFailed', 'The object generation changed.');
+      }
+      if (row?.marker === 1) assertNoMarker(conditions);
+      else assertWriteConditions(row && { etag: String(row.etag), lastModified: Number(row.modified), size: Number(row.size) }, conditions);
+    };
     if (input.versionId !== undefined) {
       const found = this.find(bucket.id, key, input.versionId);
       check(found?.row);

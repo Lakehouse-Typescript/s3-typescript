@@ -97,7 +97,7 @@ export function bucketFromRow(row: Row): BucketInfo {
 export function versionFromRow(row: Row, isLatest: boolean, key = keyString(row.key!)): ObjectVersion {
   const info = JSON.parse(String(row.info)) as StoredInfo;
   return {
-    ...info, key, versionId: row.version === null ? nullVersion : String(row.version), isLatest, deleteMarker: row.marker === 1,
+    ...info, key, generation: Number(row.seq), versionId: row.version === null ? nullVersion : String(row.version), isLatest, deleteMarker: row.marker === 1,
     lastModified: Number(row.modified), size: Number(row.size), etag: String(row.etag), owner: String(row.owner),
     storageClass: String(row.class),
   };

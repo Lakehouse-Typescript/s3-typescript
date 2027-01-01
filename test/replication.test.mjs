@@ -882,3 +882,33 @@ test('nothing is left behind when a bucket or its destination is gone', async (t
   assert.match(one.errors[0].message, /wait for arn:aws:s3:::forgotten, which is not among the replication targets/u);
   assert.equal(one.errors.length, 1);
 });
+
+test('retrying a delete marker cannot hide a newer replica behind an unreplicated version', async () => {
+  const target = arn('destination');
+  const marker = { key: 'key', versionId: 'old', deleteMarker: true, isLatest: false };
+  const replicated = { key: 'key', versionId: 'middle', replication: { [target]: { versionId: 'remote' } } };
+  const latest = { key: 'key', versionId: 'latest', isLatest: true };
+  const sent = [];
+  const store = {
+    async getBucket() { return { owner: 'owner', configuration: { replication: { rules: [
+      { enabled: true, filter: {}, destination: { bucket: target }, deleteMarkers: true },
+    ] } } }; },
+    async getObject({ versionId }) { return versionId ? marker : latest; },
+    async listVersions({ versionIdMarker }) {
+      if (!versionIdMarker) return { entries: [{ item: latest }], truncated: true };
+      assert.equal(versionIdMarker, 'latest');
+      return { entries: [{ item: replicated }, { item: marker }], truncated: false };
+    },
+  };
+  const worker = Object.assign(Object.create(Replicator.prototype), { options: { store }, has: () => true });
+  const destination = { describe: () => ({ peer: false }), send(method) {
+    sent.push(method);
+    return { headers: { 'x-amz-version-id': 'replacement' } };
+  } };
+  const job = { bucket: 'source', key: 'key', versionId: marker.versionId, attempts: 1 };
+  await assert.rejects(worker.replicate(target, destination, job), /already has a newer version/u);
+  assert.deepEqual(sent, []);
+  delete replicated.replication;
+  assert.equal(await worker.replicate(target, destination, job), 'replacement');
+  assert.deepEqual(sent, ['DELETE']);
+});

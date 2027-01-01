@@ -124,6 +124,8 @@ export interface ObjectAttributes {
 
 /** A version of an object, or a delete marker. */
 export interface ObjectVersion extends ObjectAttributes {
+  /** Storage generation, distinct even when writes reuse the null version ID. */
+  readonly generation?: number;
   readonly key: string;
   /** The version ID, or "null" for an object written without versioning. */
   readonly versionId: string;
@@ -161,6 +163,8 @@ export interface ObjectChange {
 
 /** How to change a version. */
 export interface UpdateObjectOptions {
+  /** Apply only to the generation observed during the lifecycle scan. */
+  readonly ifGeneration?: number | undefined;
   readonly bypassGovernance?: boolean;
   readonly origin?: ChangeOrigin;
   /** For a change that comes from another server: when it was made there. It has no effect after a later change. */
@@ -214,6 +218,8 @@ export interface CopyDataInput extends PutObjectInput {
 
 /** An object or version to delete. */
 export interface DeleteObjectInput extends ObjectAddress {
+  /** Apply only to the generation observed during the lifecycle scan. */
+  readonly ifGeneration?: number | undefined;
   readonly conditions?: WriteConditions;
   readonly bypassGovernance?: boolean;
   readonly origin?: ChangeOrigin;

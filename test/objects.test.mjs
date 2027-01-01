@@ -609,3 +609,26 @@ test('replacing an object frees the space of the old one', async () => {
   await s3.run('DeleteObject', { Bucket, Key: 'a' });
   assert.deepEqual(await s3.store.bucketUsage(Bucket), { objects: 0, bytes: 0 });
 });
+
+test('an empty multipart part has no inverted content range', async () => {
+  const Bucket = await s3.bucket();
+  for (const prefix of [false, true]) {
+    const Key = prefix ? 'tail' : 'empty';
+    const { UploadId } = await s3.run('CreateMultipartUpload', { Bucket, Key });
+    const Parts = [];
+    for (const Body of prefix ? [Buffer.alloc(5 * mib), Buffer.alloc(0)] : [Buffer.alloc(0)]) {
+      const PartNumber = Parts.length + 1;
+      const { ETag } = await s3.run('UploadPart', { Bucket, Key, UploadId, PartNumber, Body });
+      Parts.push({ ETag, PartNumber });
+    }
+    await s3.run('CompleteMultipartUpload', { Bucket, Key, UploadId, MultipartUpload: { Parts } });
+    for (const method of ['HeadObject', 'GetObject']) {
+      const result = await s3.run(method, { Bucket, Key, PartNumber: Parts.length });
+      assert.equal(result.$metadata.httpStatusCode, 200);
+      assert.equal(result.ContentRange, undefined);
+      assert.equal(result.ContentLength, 0);
+      assert.equal(result.PartsCount, Parts.length);
+      if (result.Body) assert.equal((await result.Body.transformToByteArray()).length, 0);
+    }
+  }
+});

@@ -137,3 +137,23 @@ test('a thread sends the copies of files, and nothing waits for it after a failu
   await copies.close();
   assert.throws(() => copies.copy('ab/cdef', 7, ['b'], 1), (error) => error.code === 'ServiceUnavailable');
 });
+
+test('missing file recovery tries another peer when a download fails', async () => {
+  const { ClusterNode } = await import('../dist/cluster/node.js');
+  const attempts = [];
+  const node = Object.assign(Object.create(ClusterNode.prototype), {
+    peers: ['other', 'leader'], leadership: { leader: 'leader' }, closing: new AbortController(), arriving: new Map(),
+    options: {
+      files: () => ({ exists: () => false }), missing: new Set(['file']),
+      writer: { call: async operation => attempts.push(operation) },
+    },
+    transport: { async ask(peer, path, options) {
+      if (options?.method === 'HEAD') return { statusCode: 200, headers: { 'content-length': '1' }, resume() {} };
+      attempts.push(peer);
+      return { statusCode: peer === 'leader' ? 503 : 200, resume() {} };
+    } },
+    arrive: async () => attempts.push('received'),
+  });
+  await node.fetch('file');
+  assert.deepEqual(attempts, ['leader', 'other', 'received', 'arrived']);
+});

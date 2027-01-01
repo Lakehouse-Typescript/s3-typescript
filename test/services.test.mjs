@@ -383,3 +383,36 @@ test('renders metrics for Prometheus', async (t) => {
   assert.match(text, new RegExp(`^s3_bucket_bytes\\{bucket="${Bucket}"\\} 4$`, 'mu'));
   assert.ok(text.split('\n').every((line) => line === '' || line.startsWith('#') || /^[a-z0-9_]+(?:\{[^}]*\})? [\d.e+-]+$/u.test(line)));
 });
+
+test('lifecycle skips a fresh null version that replaced an expired marker or transition candidate', async (t) => {
+  const site = await startServer();
+  t.after(() => site.stop());
+  const worker = new LifecycleWorker({ store: site.store, onError: error => { throw error; } });
+  t.after(() => worker.stop());
+  for (const operation of ['deleteObjects', 'updateObject']) {
+    const Bucket = await site.bucket();
+    const Key = 'same-key';
+    const deleting = operation === 'deleteObjects';
+    if (deleting) {
+      for (const Status of ['Enabled', 'Suspended']) await site.run('PutBucketVersioning', { Bucket, VersioningConfiguration: { Status } });
+      await site.run('DeleteObject', { Bucket, Key });
+    } else await site.put(Bucket, Key, Buffer.alloc(200000));
+    const rule = deleting ? { Expiration: { ExpiredObjectDeleteMarker: true } } : { Transitions: [{ Days: 30, StorageClass: 'STANDARD_IA' }] };
+    await site.run('PutBucketLifecycleConfiguration', { Bucket, LifecycleConfiguration: {
+      Rules: [{ ID: 'race', Status: 'Enabled', Filter: { Prefix: '' }, ...rule }],
+    } });
+    const original = site.store[operation].bind(site.store);
+    let replaced = false;
+    site.store[operation] = async (...args) => {
+      site.store[operation] = original;
+      await site.put(Bucket, Key, 'fresh');
+      replaced = true;
+      return original(...args);
+    };
+    assert.deepEqual(await worker.run(Date.now() + 40 * day), { expired: 0, transitioned: 0, abortedUploads: 0 });
+    assert.ok(replaced);
+    const object = await site.get(Bucket, Key);
+    assert.equal(object.bytes.toString(), 'fresh');
+    assert.equal(object.StorageClass ?? 'STANDARD', 'STANDARD');
+  }
+});

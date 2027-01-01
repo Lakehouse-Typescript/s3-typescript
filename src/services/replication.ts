@@ -428,7 +428,9 @@ export class Replicator extends QueueService implements ReplicationTargets {
     const { peer } = await destination.describe();
     let versionId = job.verify ? undefined : version.replication?.[target]?.versionId;
     if (version.deleteMarker) {
-      return versionId ?? writtenVersion(await destination.send('DELETE', version.key, { headers: peer ? identityHeaders(version) : {} }));
+      if (versionId !== undefined) return versionId;
+      if (!peer && !version.isLatest) await this.assertOrder(target, version, address.bucket);
+      return writtenVersion(await destination.send('DELETE', version.key, { headers: peer ? identityHeaders(version) : {} }));
     }
     // An earlier attempt may have brought it there, and so may the server that it came from.
     if (versionId === undefined && peer && (job.verify || job.attempts || version.replica || version.partCount !== undefined)) {
@@ -437,9 +439,7 @@ export class Replicator extends QueueService implements ReplicationTargets {
     if (versionId !== undefined && await this.sendChanges(destination, version, versionId)) return versionId;
     // The server that wrote it has deleted it since, which is not to be undone from here.
     if (version.replica && !job.verify) return;
-    if (!peer && !version.isLatest && await this.overtaken(target, version, address.bucket)) {
-      throw new Error('The destination already has a newer version, and would take this one for the current one');
-    }
+    if (!peer && !version.isLatest) await this.assertOrder(target, version, address.bucket);
     const opened = await store.openObject({ ...address, includeParts: true });
     try {
       // Rules can depend on tags that changed while contacting the destination.
@@ -460,9 +460,22 @@ export class Replicator extends QueueService implements ReplicationTargets {
   }
 
   /** Other servers put versions in the order of their arrival. */
-  private async overtaken(target: string, { key }: ObjectVersion, bucket: string): Promise<boolean> {
-    const current = await this.options.store.getObject({ bucket, key });
-    return current.replication?.[target]?.versionId !== undefined;
+  private async assertOrder(target: string, { key, versionId }: ObjectVersion, bucket: string): Promise<void> {
+    // The latest version might be filtered out or still waiting for replication.
+    let marker: { keyMarker?: string; versionIdMarker?: string } = {};
+    for (;;) {
+      const page = await this.options.store.listVersions({ bucket, prefix: key, limit: scanSize, ...marker });
+      for (const { item } of page.entries) {
+        if (!item || item.key !== key) break;
+        if (item.versionId === versionId) return;
+        if (item.replication?.[target]?.versionId !== undefined) {
+          throw new Error('The destination already has a newer version, and would take this one for the current one');
+        }
+      }
+      const last = page.entries.at(-1)?.item;
+      if (!page.truncated || last?.key !== key) throw new Error('The source version disappeared during replication');
+      marker = { keyMarker: key, versionIdMarker: last.versionId };
+    }
   }
 
   /** Sends the tags and locks that have changed since the version was written. Fails to do so if the version is not there. */

@@ -33,19 +33,23 @@
   "exports": {
     "./http": {
       "types": "./dist/http-api.d.ts",
-      "import": "./dist/http-api.js"
+      "import": "./dist/http-api.js",
+      "module-sync": "./dist/http-api.js"
     },
     "./storage": {
       "types": "./dist/storage-api.d.ts",
-      "import": "./dist/storage-api.js"
+      "import": "./dist/storage-api.js",
+      "module-sync": "./dist/storage-api.js"
     },
     "./errors": {
       "types": "./dist/error-catalog.d.ts",
-      "import": "./dist/error-catalog.js"
+      "import": "./dist/error-catalog.js",
+      "module-sync": "./dist/error-catalog.js"
     },
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "module-sync": "./dist/index.js"
     },
     "./package.json": "./package.json"
   },

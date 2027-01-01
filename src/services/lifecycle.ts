@@ -91,7 +91,7 @@ export class LifecycleWorker {
     const expire = (version: ObjectVersion, permanent: boolean) => pending.push({
       marker: !permanent && bucket.versioning !== undefined,
       input: {
-        bucket: bucket.name, key: version.key, owner: bucket.owner, replicate: false,
+        bucket: bucket.name, key: version.key, owner: bucket.owner, replicate: false, ifGeneration: version.generation,
         ...changeOrigin(bucket, this.options.eventTargets, ['LifecycleExpiration']), ...(permanent ? { versionId: version.versionId }
           // The object may have been replaced since it was listed.
           : { conditions: { ifMatch: version.etag, ifLastModified: version.lastModified } }),
@@ -159,9 +159,9 @@ export class LifecycleWorker {
     if (storageClass === undefined || storageClass === version.storageClass) return;
     await this.confirm(bucket);
     const origin = changeOrigin(bucket, this.options.eventTargets, ['LifecycleTransition']);
-    try { await this.options.store.updateObject({ bucket: bucket.name, key: version.key, versionId: version.versionId }, { storageClass }, origin); }
+    try { await this.options.store.updateObject({ bucket: bucket.name, key: version.key, versionId: version.versionId }, { storageClass }, { ...origin, ifGeneration: version.generation }); }
     catch (error) {
-      if (error instanceof S3Error && error.status === 404) return;
+      if (error instanceof S3Error && (error.status === 404 || error.code === 'PreconditionFailed')) return;
       throw error;
     }
     report.transitioned += 1;

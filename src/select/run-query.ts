@@ -141,9 +141,9 @@ async function* wholeRecords({ size, read }: QuerySource, { start, end }: { read
       position += skipped;
       bytes = bytes.subarray(skipped);
       if (found < 0) { if (position >= end) return; kept = Buffer.from(bytes); continue; }
+      if (position >= end) return;
       begun = true;
     }
-    if (position >= end) return;
     // The record that has the last byte of the range goes on to its delimiter.
     const last = Math.max(0, end - mark.length - position);
     if (last < bytes.length) {
@@ -156,7 +156,7 @@ async function* wholeRecords({ size, read }: QuerySource, { start, end }: { read
     kept = Buffer.from(bytes.subarray(whole));
     position += whole;
   }
-  if (begun && kept.length && position < end) yield kept;
+  if (begun && kept.length) yield kept;
 }
 
 function byteRange(range: NonNullable<SelectRequest['range']>, size: number): { readonly start: number; readonly end: number } {
