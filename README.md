@@ -1,4 +1,4 @@
-# S3 TypeScript
+# S3 TypeScript - Host S3-compatible object storage in Node.js
 
 Store files on your own machines and access them with the AWS CLI or SDKs. Run the S3 server inside a Node.js application, on its own or in a cluster of three, five or seven nodes.
 
