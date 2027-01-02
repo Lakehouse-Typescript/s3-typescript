@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" preserve="true" />
 import { isDeepStrictEqual } from 'node:util';
 import type { ObjectEvent } from '../http/options.js';
 import {
@@ -48,6 +49,10 @@ export class LifecycleWorker {
   async stop(): Promise<void> {
     this.stopping = true;
     await this.schedule.stop();
+  }
+
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.stop();
   }
 
   /** Goes through all buckets once. */

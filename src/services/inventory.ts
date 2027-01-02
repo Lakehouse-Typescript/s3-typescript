@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" preserve="true" />
 import { createHash, randomUUID } from 'node:crypto';
 import { pipeline, Readable } from 'node:stream';
 import { createGzip } from 'node:zlib';
@@ -127,6 +128,10 @@ export class InventoryWorker {
   async stop(): Promise<void> {
     this.stopping = true;
     await this.schedule.stop();
+  }
+
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.stop();
   }
 
   /** Writes every report that is due: once per day or week, and right away for a new or changed configuration. */

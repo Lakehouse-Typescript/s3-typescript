@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" preserve="true" />
 import { createHash } from 'node:crypto';
 import type { DocumentStore } from './documents.js';
 
@@ -29,6 +30,10 @@ export abstract class QueueService {
   start(): void {
     this.timer ??= setInterval(() => { this.wake(); }, this.intervalMs).unref();
     this.wake();
+  }
+
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.stop();
   }
 
   async stop(): Promise<void> {

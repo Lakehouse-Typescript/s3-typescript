@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" preserve="true" />
 import { randomBytes } from 'node:crypto';
 import { deliver, findBucket, owningAccount, type DeliveryOptions } from './deliveries.js';
 import { acceptsLogs, type LoggingConfiguration } from '../http/logging-config.js';
@@ -72,6 +73,10 @@ export class AccessLogWriter {
     await this.schedule.stop();
     await Promise.allSettled([...this.flights]);
     await this.flush();
+  }
+
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.stop();
   }
 
   record(record: RequestRecord): void {
